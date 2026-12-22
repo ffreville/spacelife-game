@@ -1,0 +1,21 @@
+class_name PlanetData
+extends Resource
+## Règles et contenu d'une planète : en ajouter une = ajouter un fichier .tres.
+
+@export var display_name: String
+@export var map_size := Vector2i(36, 20)
+@export var days_to_survive := 10
+## Durée d'une journée en secondes réelles, à vitesse x1.
+@export var day_seconds := 60.0
+@export var trees := 90
+@export var rocks := 30
+@export var bushes := 14
+@export var bush_regrow_hours := 40.0
+@export var start_wood := 0
+@export var start_metal := 5
+@export var start_food := 12
+## Santé perdue par heure en dormant dehors la nuit.
+@export var cold_per_hour := 3.0
+@export var colonist_names: Array[String] = ["Mara", "Ilan", "Noor"]
+@export var ground_color := Color("4a5a3c")
+@export var night_color := Color("0b1238")

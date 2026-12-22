@@ -1,0 +1,70 @@
+name: Test et déploiement web
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  GODOT_VERSION: 4.7.2
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Installer Godot et le modèle d'export web
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable"
+          editor="Godot_v${GODOT_VERSION}-stable_linux.x86_64"
+          templates="Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          target="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          cd "$RUNNER_TEMP"
+          curl -fsSLO --retry 3 "$base/$editor.zip" &
+          pid=$!
+          curl -fsSLO --retry 3 "$base/$templates"
+          wait "$pid"
+          curl -fsSLO --retry 3 "$base/SHA512-SUMS.txt"
+          grep -E " ($editor\.zip|$templates)$" SHA512-SUMS.txt | sha512sum -c -
+          unzip -q "$editor.zip"
+          sudo install "$editor" /usr/local/bin/godot
+          mkdir -p "$target"
+          unzip -qj "$templates" templates/web_nothreads_release.zip templates/version.txt -d "$target"
+
+      - name: Tester
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          godot --headless --path . --import 2>&1 | tee import.log
+          godot --headless --path . --script res://tests/test_runner.gd 2>&1 | tee test.log
+          if grep -E '^[[:space:]]*(SCRIPT ERROR:|ERROR:|Parse Error:)' import.log test.log; then
+            exit 1
+          fi
+          grep -Eq '^Results: [1-9][0-9]* passed, 0 failed' test.log
+
+      - name: Exporter
+        run: |
+          mkdir -p build/web
+          godot --headless --path . --export-release "Web" build/web/index.html
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+      - id: deployment
+        uses: actions/deploy-pages@v4

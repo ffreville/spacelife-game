@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="BuildingData" format=3]
+
+[ext_resource type="Script" path="res://data/building_data.gd" id="1"]
+[ext_resource type="Resource" path="res://data/buildings/house.tres" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"shelter"
+display_name = "Abri"
+wood_cost = 10
+work_hours = 5.0
+beds = 2
+sleep_per_hour = 11.0
+color = Color(0.6, 0.55, 0.38, 1)
+upgrade_to = ExtResource("2")

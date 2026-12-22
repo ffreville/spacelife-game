@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="BuildingData" format=3]
+
+[ext_resource type="Script" path="res://data/building_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"house"
+display_name = "Maison"
+wood_cost = 15
+metal_cost = 10
+work_hours = 10.0
+beds = 3
+sleep_per_hour = 15.0
+heal_per_hour = 2.0
+color = Color(0.78, 0.5, 0.32, 1)

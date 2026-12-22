@@ -1,0 +1,16 @@
+class_name BuildingData
+extends Resource
+## Description d'un bâtiment. L'état en jeu vit dans [Building].
+
+@export var id: StringName
+@export var display_name: String
+@export var size := Vector2i(2, 2)
+@export var wood_cost := 0
+@export var metal_cost := 0
+## Durée du chantier pour un colon seul, en heures de jeu.
+@export var work_hours := 4.0
+@export var beds := 1
+@export var sleep_per_hour := 10.0
+@export var heal_per_hour := 0.0
+@export var color := Color.WHITE
+@export var upgrade_to: BuildingData
