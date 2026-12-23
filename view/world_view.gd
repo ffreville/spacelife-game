@@ -9,15 +9,27 @@ var preview := Rect2i()
 var preview_ok := true
 
 var _blend := 1.0
+var _glow := _make_glow()
+var _smoke: CPUParticles2D
+var _fireflies: CPUParticles2D
 var _hovered := Vector2i(-1, -1)
 
 @onready var ground: TileMapLayer = $Ground
+
+
+func _ready() -> void:
+	_add_smoke()
+	_add_fireflies()
 
 
 func setup(new_colony: Colony) -> void:
 	colony = new_colony
 	ground.tile_set = _make_ground_tiles(colony.planet.ground_color)
 	ground.clear()
+	_smoke.position = (Vector2(colony.wreck_cell) + Vector2(2.6, 0.7)) * CELL
+	var half_map := Vector2(colony.planet.map_size * CELL) / 2.0
+	_fireflies.position = half_map
+	_fireflies.emission_rect_extents = half_map - Vector2.ONE * CELL
 	for y in colony.planet.map_size.y:
 		for x in colony.planet.map_size.x:
 			ground.set_cell(Vector2i(x, y), 0, Vector2i(randi() % 4, 0))
@@ -25,6 +37,7 @@ func setup(new_colony: Colony) -> void:
 
 func refresh(blend: float) -> void:
 	_blend = blend
+	_fireflies.emitting = darkness() > 0.6
 	queue_redraw()
 
 
@@ -82,8 +95,9 @@ func _draw_feature(cell: Vector2i, feature: Colony.Feature) -> void:
 	match feature:
 		Colony.Feature.TREE:
 			draw_rect(Rect2(center + Vector2(-3, 4), Vector2(6, 11)), Color("6b4a2f"))
-			draw_circle(center + Vector2(0, -3), 12, Color("2f6b45"))
-			draw_circle(center + Vector2(-3, -6), 6, Color("3f8557"))
+			var sway := Vector2(sin(Time.get_ticks_msec() / 900.0 + cell.x * 0.7 + cell.y * 0.4) * 1.5, 0)
+			draw_circle(center + sway + Vector2(0, -3), 12, Color("2f6b45"))
+			draw_circle(center + sway * 1.5 + Vector2(-3, -6), 6, Color("3f8557"))
 		Colony.Feature.ROCK:
 			draw_colored_polygon(PackedVector2Array([center + Vector2(-13, 10), center + Vector2(-9, -6),
 				center + Vector2(1, -12), center + Vector2(12, -3), center + Vector2(13, 10)]), Color("7d8597"))
@@ -148,11 +162,88 @@ func _draw_colonist(c: Colonist, color: Color) -> void:
 			draw_rect(Rect2(center + Vector2(5, -1), Vector2(9, 9)), item_colors[c.carried_kind])
 
 
-func _draw_night() -> void:
+## De 0 (plein jour) à 1 (nuit noire).
+func darkness() -> float:
 	var hour := colony.hour()
-	var darkness := 0.0
-	if hour >= 19.0:
-		darkness = minf((hour - 19.0) / 3.0, 1.0)
-	elif hour < 7.0:
-		darkness = minf((7.0 - hour) / 2.0, 1.0)
-	draw_rect(Rect2(Vector2.ZERO, colony.planet.map_size * CELL), Color(colony.planet.night_color, darkness * 0.5))
+	return maxf(smoothstep(19.0, 22.0, hour), 1.0 - smoothstep(5.0, 7.0, hour))
+
+
+func _draw_night() -> void:
+	var map := Rect2(Vector2.ZERO, colony.planet.map_size * CELL)
+	var dark := darkness()
+	# Teinte orangée, maximale au milieu de l'aube et du crépuscule.
+	draw_rect(map, Color(1.0, 0.45, 0.15, dark * (1.0 - dark) * 0.7))
+	draw_rect(map, Color(colony.planet.night_color, dark * 0.55))
+	if dark <= 0.0:
+		return
+	var pulse := 0.85 + 0.15 * sin(Time.get_ticks_msec() / 700.0)
+	var wreck_center := Vector2(colony.wreck_cell * CELL) + Vector2(Colony.WRECK_SIZE * CELL) / 2.0
+	_draw_glow(wreck_center, 130, Color(0.35, 0.75, 1.0, 0.4 * dark * pulse))
+	for building in colony.buildings:
+		if building.data:
+			var center := Vector2(building.cell * CELL) + Vector2(building.size * CELL) / 2.0
+			var strength := 0.6 if building.data.upgrade_to == null else 0.35
+			_draw_glow(center + Vector2(0, 8), 90, Color(1.0, 0.7, 0.3, strength * dark))
+
+
+func _draw_glow(center: Vector2, radius: float, color: Color) -> void:
+	draw_texture_rect(_glow, Rect2(center - Vector2.ONE * radius, Vector2.ONE * radius * 2.0), false, color)
+
+
+func _make_glow() -> GradientTexture2D:
+	var gradient := Gradient.new()
+	gradient.set_color(0, Color.WHITE)
+	gradient.set_color(1, Color(1, 1, 1, 0))
+	var texture := GradientTexture2D.new()
+	texture.gradient = gradient
+	texture.width = 128
+	texture.height = 128
+	texture.fill = GradientTexture2D.FILL_RADIAL
+	texture.fill_from = Vector2(0.5, 0.5)
+	texture.fill_to = Vector2(1.0, 0.5)
+	return texture
+
+
+## Fumée qui s'échappe de l'épave.
+func _add_smoke() -> void:
+	_smoke = CPUParticles2D.new()
+	var smoke := _smoke
+	smoke.texture = _glow
+	smoke.amount = 14
+	smoke.lifetime = 5.0
+	smoke.preprocess = 5.0
+	smoke.direction = Vector2(0.35, -1)
+	smoke.spread = 12.0
+	smoke.gravity = Vector2.ZERO
+	smoke.initial_velocity_min = 14.0
+	smoke.initial_velocity_max = 24.0
+	smoke.scale_amount_min = 0.25
+	smoke.scale_amount_max = 0.55
+	var fade := Gradient.new()
+	fade.set_color(0, Color(0.25, 0.25, 0.28, 0.5))
+	fade.set_color(1, Color(0.45, 0.45, 0.5, 0.0))
+	smoke.color_ramp = fade
+	add_child(smoke)
+
+
+func _add_fireflies() -> void:
+	_fireflies = CPUParticles2D.new()
+	_fireflies.texture = _glow
+	_fireflies.emitting = false
+	_fireflies.amount = 36
+	_fireflies.lifetime = 5.0
+	_fireflies.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+	_fireflies.gravity = Vector2.ZERO
+	_fireflies.spread = 180.0
+	_fireflies.initial_velocity_min = 5.0
+	_fireflies.initial_velocity_max = 14.0
+	_fireflies.scale_amount_min = 0.06
+	_fireflies.scale_amount_max = 0.12
+	var blink := Gradient.new()
+	blink.set_color(0, Color(0.8, 1.0, 0.4, 0.0))
+	blink.set_color(1, Color(0.8, 1.0, 0.4, 0.0))
+	blink.add_point(0.35, Color(0.8, 1.0, 0.4, 0.95))
+	blink.add_point(0.55, Color(0.8, 1.0, 0.4, 0.3))
+	blink.add_point(0.75, Color(0.8, 1.0, 0.4, 0.9))
+	_fireflies.color_ramp = blink
+	add_child(_fireflies)

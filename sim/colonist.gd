@@ -3,6 +3,11 @@ extends RefCounted
 
 enum Task { IDLE, GATHER, HAUL, BUILD, EAT, SLEEP }
 
+## Champs simples copiés tels quels dans la sauvegarde.
+const SAVED_FIELDS: Array[StringName] = [&"name", &"alive", &"satiety", &"energy", &"health",
+	&"position", &"previous_position", &"task", &"target_cell", &"work", &"idle_ticks",
+	&"carried_kind", &"carried_amount"]
+
 var name: String
 var alive := true
 var satiety := 80.0
@@ -56,3 +61,20 @@ func status() -> String:
 				return "Va dormir"
 			return "Dort à l'abri" if building else "Dort dehors"
 	return "Sans tâche"
+
+
+func to_state(building_index: int) -> Dictionary:
+	var state := {path = path.duplicate(), building = building_index}
+	for field in SAVED_FIELDS:
+		state[field] = get(field)
+	return state
+
+
+static func from_state(state: Dictionary, buildings: Array[Building]) -> Colonist:
+	var colonist := Colonist.new()
+	for field in SAVED_FIELDS:
+		colonist.set(field, state[field])
+	colonist.path.assign(state.path)
+	if state.building >= 0:
+		colonist.building = buildings[state.building]
+	return colonist

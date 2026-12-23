@@ -20,3 +20,23 @@ func cells() -> Array[Vector2i]:
 
 func progress() -> float:
 	return work_done / target.work_hours if target else 1.0
+
+
+func to_state() -> Dictionary:
+	return {
+		cell = cell,
+		size = size,
+		data = data.id if data else &"",
+		target = target.id if target else &"",
+		work_done = work_done,
+	}
+
+
+static func from_state(state: Dictionary, find_data: Callable) -> Building:
+	var building := Building.new()
+	building.cell = state.cell
+	building.size = state.size
+	building.data = find_data.call(state.data)
+	building.target = find_data.call(state.target)
+	building.work_done = state.work_done
+	return building

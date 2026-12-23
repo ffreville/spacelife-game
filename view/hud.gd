@@ -4,6 +4,9 @@ extends Control
 signal tool_chosen(tool: int)
 signal speed_chosen(index: int)
 signal restart_requested
+signal menu_requested
+## N'importe quel bouton de la barre a été cliqué.
+signal button_pressed
 
 const SIDEBAR_WIDTH := 248
 const TOP_HEIGHT := 44
@@ -58,7 +61,7 @@ func setup(colony: Colony) -> void:
 	_card_nodes.clear()
 	for colonist in colony.colonists:
 		_add_card(colonist)
-	add_log("Le vaisseau s'est écrasé. Tout le monde est vivant.")
+	_log_label.text = ""
 
 
 func add_log(text: String) -> void:
@@ -79,9 +82,7 @@ func show_speed(index: int) -> void:
 func refresh(hovered: Vector2i) -> void:
 	_stock_label.text = "Bois  %d      Métal  %d      Nourriture  %d" % [
 		_colony.stock[&"wood"], _colony.stock[&"metal"], _colony.stock[&"food"]]
-	var hour := _colony.hour()
-	_time_label.text = "Jour %d / %d    %02d:%02d" % [mini(_colony.day(), _colony.planet.days_to_survive),
-		_colony.planet.days_to_survive, int(hour), int(fmod(hour, 1.0) * 6.0) * 10]
+	_time_label.text = date_text()
 	var info := _describe(hovered)
 	_hint_label.text = info if _tool == 0 and info else HINTS[_tool]
 	for card in _card_nodes:
@@ -90,6 +91,12 @@ func refresh(hovered: Vector2i) -> void:
 		card.satiety.value = c.satiety
 		card.energy.value = c.energy
 		card.health.value = c.health
+
+
+func date_text() -> String:
+	var hour := _colony.hour()
+	return "Jour %d / %d    %02d:%02d" % [mini(_colony.day(), _colony.planet.days_to_survive),
+		_colony.planet.days_to_survive, int(hour), int(fmod(hour, 1.0) * 6.0) * 10]
 
 
 func _describe(cell: Vector2i) -> String:
@@ -163,7 +170,9 @@ func _add_buttons(parent: Control, texts: Array[String], on_pressed: Signal) -> 
 		for state: String in ["pressed", "hover_pressed"]:
 			button.add_theme_stylebox_override(state, selected)
 		button.focus_mode = Control.FOCUS_NONE  # sinon Espace activerait le bouton
-		button.pressed.connect(func() -> void: on_pressed.emit(i))
+		button.pressed.connect(func() -> void:
+			button_pressed.emit()
+			on_pressed.emit(i))
 		parent.add_child(button)
 		buttons.append(button)
 	return buttons
@@ -180,6 +189,13 @@ func _build_top_bar() -> void:
 	gap.custom_minimum_size.x = 16
 	row.add_child(gap)
 	_speed_buttons = _add_buttons(row, SPEEDS, speed_chosen)
+	var menu_button := Button.new()
+	menu_button.text = "Menu"
+	menu_button.focus_mode = Control.FOCUS_NONE
+	menu_button.pressed.connect(func() -> void:
+		button_pressed.emit()
+		menu_requested.emit())
+	row.add_child(menu_button)
 
 
 func _build_bottom_bar() -> void:

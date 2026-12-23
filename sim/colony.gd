@@ -4,8 +4,15 @@ extends RefCounted
 
 signal logged(text: String)
 signal ended(victory: bool)
+## Quelque chose d'audible vient de se produire (nom d'un son de sound_board.gd).
+signal sounded(kind: StringName)
 
 enum Feature { NONE, TREE, ROCK, BUSH, WRECK }
+
+const BUILDINGS: Array[BuildingData] = [
+	preload("res://data/buildings/shelter.tres"),
+	preload("res://data/buildings/house.tres"),
+]
 
 const TICKS_PER_SECOND := 10
 const DAWN_HOUR := 6.0
@@ -22,11 +29,14 @@ const HUNGRY := 35.0
 const MEAL := 40.0
 
 const GATHER_HOURS := 1.2
+## Temps de travail entre deux coups de hache, de pioche ou de marteau.
+const HOURS_PER_STROKE := 0.24
 const YIELDS := {
 	Feature.TREE: [&"wood", 3],
 	Feature.ROCK: [&"metal", 2],
 	Feature.BUSH: [&"food", 2],
 }
+const GATHER_SOUNDS := {Feature.TREE: &"chop", Feature.ROCK: &"mine", Feature.BUSH: &"pick"}
 
 var planet: PlanetData
 var features: Dictionary[Vector2i, Feature] = {}
@@ -82,6 +92,7 @@ func tick() -> void:
 	if is_night() != _was_night:
 		_was_night = is_night()
 		logged.emit("La nuit tombe." if _was_night else "Jour %d : le soleil se lève." % day())
+		sounded.emit(&"night" if _was_night else &"dawn")
 	for cell: Vector2i in regrowing.keys():
 		regrowing[cell] -= _hours_per_tick
 		if regrowing[cell] <= 0.0:
@@ -216,6 +227,7 @@ func _update_needs(c: Colonist) -> void:
 		c.clear_task()
 		c.alive = false
 		logged.emit("%s n'a pas survécu." % c.name)
+		sounded.emit(&"death")
 
 
 func _check_urgent_needs(c: Colonist) -> void:
@@ -294,10 +306,10 @@ func _gather(c: Colonist) -> void:
 	if not marked.has(c.target_cell):
 		c.clear_task()
 		return
-	c.work += _hours_per_tick
+	var feature := features[c.target_cell]
+	_strike(c, GATHER_SOUNDS[feature])
 	if c.work < GATHER_HOURS:
 		return
-	var feature := features[c.target_cell]
 	c.carried_kind = YIELDS[feature][0]
 	c.carried_amount = YIELDS[feature][1]
 	if feature == Feature.BUSH:
@@ -309,11 +321,20 @@ func _gather(c: Colonist) -> void:
 	_go(c, Colonist.Task.HAUL, _wreck_surroundings())
 
 
+## Avance le travail d'un pas, avec un son à chaque coup porté.
+func _strike(c: Colonist, sound: StringName) -> void:
+	var strokes := floori(c.work / HOURS_PER_STROKE)
+	c.work += _hours_per_tick
+	if floori(c.work / HOURS_PER_STROKE) > strokes:
+		sounded.emit(sound)
+
+
 func _deposit(c: Colonist) -> void:
 	stock[c.carried_kind] += c.carried_amount
 	c.carried_kind = &""
 	c.carried_amount = 0
 	c.clear_task()
+	sounded.emit(&"deposit")
 
 
 func _build(c: Colonist) -> void:
@@ -321,6 +342,7 @@ func _build(c: Colonist) -> void:
 	if building.target == null:  # terminé par un autre colon, ou annulé
 		c.clear_task()
 		return
+	_strike(c, &"hammer")
 	building.work_done += _hours_per_tick
 	if building.work_done >= building.target.work_hours:
 		building.data = building.target
@@ -328,9 +350,12 @@ func _build(c: Colonist) -> void:
 		building.work_done = 0.0
 		logged.emit("%s : construction terminée." % building.data.display_name)
 		c.clear_task()
+		sounded.emit(&"built")
 
 
 func _eat(c: Colonist) -> void:
+	if stock[&"food"] > 0:
+		sounded.emit(&"eat")
 	while stock[&"food"] > 0 and c.satiety <= 100.0 - MEAL:
 		stock[&"food"] -= 1
 		c.satiety += MEAL
@@ -376,6 +401,48 @@ func _surroundings(area: Rect2i) -> Array[Vector2i]:
 	return result
 
 
+# --- Sauvegarde ---
+
+## État complet, composé uniquement de valeurs simples (aucun objet).
+func to_state() -> Dictionary:
+	return {
+		planet = planet.resource_path,
+		ticks = ticks,
+		stock = stock.duplicate(),
+		features = features.duplicate(),
+		marked = marked.duplicate(),
+		regrowing = regrowing.duplicate(),
+		buildings = buildings.map(func(b: Building) -> Dictionary: return b.to_state()),
+		colonists = colonists.map(func(c: Colonist) -> Dictionary:
+			return c.to_state(buildings.find(c.building))),
+	}
+
+
+static func from_state(state: Dictionary) -> Colony:
+	var colony := Colony.new(load(state.planet), 0)
+	colony.ticks = state.ticks
+	colony._was_night = colony.is_night()
+	colony.stock.assign(state.stock)
+	colony.features.assign(state.features)
+	colony.marked.assign(state.marked)
+	colony.regrowing.assign(state.regrowing)
+	colony._refresh_grid()
+	for building_state: Dictionary in state.buildings:
+		colony.buildings.append(Building.from_state(building_state, find_building_data))
+	colony.colonists.clear()
+	for colonist_state: Dictionary in state.colonists:
+		colony.colonists.append(Colonist.from_state(colonist_state, colony.buildings))
+	return colony
+
+
+## Renvoie null pour un identifiant vide ou inconnu.
+static func find_building_data(id: StringName) -> BuildingData:
+	for data in BUILDINGS:
+		if data.id == id:
+			return data
+	return null
+
+
 # --- Génération ---
 
 func _generate(map_seed: int) -> void:
@@ -398,8 +465,7 @@ func _generate(map_seed: int) -> void:
 	_scatter(free, Feature.ROCK, planet.rocks, map_seed + 1)
 	_scatter(free, Feature.BUSH, planet.bushes, map_seed + 2)
 
-	for cell in features:
-		_grid.set_point_solid(cell, features[cell] != Feature.BUSH)
+	_refresh_grid()
 
 	var spots := _wreck_surroundings()
 	for i in planet.colonist_names.size():
@@ -410,6 +476,12 @@ func _generate(map_seed: int) -> void:
 		colonist.satiety = _rng.randf_range(70.0, 90.0)
 		colonist.energy = _rng.randf_range(80.0, 100.0)
 		colonists.append(colonist)
+
+
+func _refresh_grid() -> void:
+	_grid.fill_solid_region(_grid.region, false)
+	for cell in features:
+		_grid.set_point_solid(cell, features[cell] != Feature.BUSH)
 
 
 ## Place [param count] éléments en bosquets : on garde les cases au bruit le plus élevé.

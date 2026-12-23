@@ -6,6 +6,7 @@ enum Tool { SELECT, GATHER, SHELTER, UPGRADE, CANCEL }
 const SHELTER := preload("res://data/buildings/shelter.tres")
 const SPEEDS: Array[float] = [0.0, 1.0, 2.0, 4.0]
 const MAX_TICKS_PER_FRAME := 20
+const AUTOSAVE_SECONDS := 20.0
 
 @export var planet: PlanetData
 
@@ -15,24 +16,81 @@ var speed_index := 1
 
 var _last_speed := 1
 var _time_bank := 0.0
+var _since_save := 0.0
 var _drag_start := Vector2i(-1, -1)
 
 @onready var world: Node2D = $WorldView
 @onready var hud: Control = $UI/Hud
+@onready var menu: ColorRect = $UI/Menu
+@onready var sound: Node = $Sound
 
 
 func _ready() -> void:
 	hud.tool_chosen.connect(set_tool)
 	hud.speed_chosen.connect(set_speed)
 	hud.restart_requested.connect(new_game)
-	new_game()
+	hud.menu_requested.connect(open_menu)
+	hud.button_pressed.connect(sound.play.bind(&"click"))
+	menu.new_game_requested.connect(new_game)
+	menu.volume_changed.connect(sound.set_volume)
+	menu.closed.connect(_on_menu_closed)
+	var saved := SaveGame.read()
+	if saved:
+		_start(saved, "Partie reprise.")
+		menu.open(true, "Partie sauvegardée : %s" % hud.date_text(), sound.volumes)
+	else:
+		_start(Colony.new(planet, randi()), "")
+		menu.open(false, "Survivez au crash. Bâtissez. Repartez.", sound.volumes)
 
 
 func new_game() -> void:
-	colony = Colony.new(planet, randi())
+	_start(Colony.new(planet, randi()), "Le vaisseau s'est écrasé. Tout le monde est vivant.")
+	save_game()
+
+
+func open_menu() -> void:
+	if colony.finished or menu.visible:
+		return
+	save_game()
+	menu.open(true, "Partie sauvegardée : %s" % hud.date_text(), sound.volumes)
+
+
+func _on_menu_closed() -> void:
+	sound.save_volumes()
+	sound.play(&"click")
+
+
+func save_game() -> void:
+	_since_save = 0.0
+	if colony.finished:
+		return
+	var error := SaveGame.write(colony)
+	if error != OK:
+		hud.add_log("Sauvegarde impossible (%s)." % error_string(error))
+
+
+func _notification(what: int) -> void:
+	# Fermeture de la fenêtre, ou onglet du navigateur quitté.
+	# Tant que le menu est ouvert, rien n'a changé depuis la dernière sauvegarde.
+	if what in [NOTIFICATION_WM_CLOSE_REQUEST, NOTIFICATION_APPLICATION_FOCUS_OUT] \
+			and is_node_ready() and not menu.visible:
+		save_game()
+
+
+func _on_ended(victory: bool) -> void:
+	SaveGame.erase()
+	sound.play(&"victory" if victory else &"defeat")
+
+
+func _start(new_colony: Colony, message: String) -> void:
+	colony = new_colony
+	colony.sounded.connect(sound.play)
+	colony.ended.connect(_on_ended)
 	_time_bank = 0.0
 	_drag_start = Vector2i(-1, -1)
 	hud.setup(colony)
+	if message:
+		hud.add_log(message)
 	world.setup(colony)
 	set_speed(1)
 	set_tool(Tool.SELECT)
@@ -53,10 +111,15 @@ func set_tool(new_tool: Tool) -> void:
 
 func _process(delta: float) -> void:
 	var step := 1.0 / Colony.TICKS_PER_SECOND
-	_time_bank = minf(_time_bank + delta * SPEEDS[speed_index], step * MAX_TICKS_PER_FRAME)
-	while _time_bank >= step:
-		_time_bank -= step
-		colony.tick()
+	if not menu.visible:
+		_time_bank = minf(_time_bank + delta * SPEEDS[speed_index], step * MAX_TICKS_PER_FRAME)
+		while _time_bank >= step:
+			_time_bank -= step
+			colony.tick()
+		_since_save += delta
+		if _since_save >= AUTOSAVE_SECONDS:
+			save_game()
+	sound.set_darkness(world.darkness())
 	_update_preview()
 	world.refresh(_time_bank / step)
 	hud.refresh(world.hovered_cell())
@@ -84,6 +147,10 @@ func _drag_area(cell: Vector2i) -> Rect2i:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if menu.visible:
+		if event.is_action_pressed("ui_cancel"):
+			menu.dismiss()
+		return
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
 			set_tool(Tool.SELECT)
@@ -96,7 +163,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_2: set_speed(2)
 			KEY_3: set_speed(3)
 		match event.keycode:
-			KEY_ESCAPE: set_tool(Tool.SELECT)
+			KEY_ESCAPE:
+				if tool == Tool.SELECT:
+					open_menu()
+				else:
+					set_tool(Tool.SELECT)
 			KEY_R: set_tool(Tool.GATHER)
 			KEY_B: set_tool(Tool.SHELTER)
 			KEY_U: set_tool(Tool.UPGRADE)
@@ -113,17 +184,22 @@ func _on_click(cell: Vector2i, pressed: bool) -> void:
 	elif pressed and colony.in_bounds(cell):
 		if tool == Tool.SHELTER:
 			if colony.place(SHELTER, cell):
+				sound.play(&"place")
 				set_tool(Tool.SELECT)
 			else:
+				sound.play(&"error")
 				hud.add_log("Impossible : place occupée ou bois insuffisant.")
 		elif tool == Tool.UPGRADE:
 			if colony.upgrade(colony.building_at(cell)):
+				sound.play(&"place")
 				set_tool(Tool.SELECT)
 			else:
+				sound.play(&"error")
 				hud.add_log("Il faut un abri terminé, 15 bois et 10 métal.")
 
 
 func _apply_to_area(area: Rect2i) -> void:
+	sound.play(&"mark")
 	for y in range(area.position.y, area.end.y):
 		for x in range(area.position.x, area.end.x):
 			if tool == Tool.GATHER:

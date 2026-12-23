@@ -3,6 +3,7 @@ extends SceneTree
 
 const PLANET := preload("res://data/planets/crash_site.tres")
 const SHELTER := preload("res://data/buildings/shelter.tres")
+const TEST_SAVE := "user://test_colony.save"
 const SEEDS := [1, 2, 3, 42, 1234]
 
 var passed := 0
@@ -12,7 +13,7 @@ var failed := 0
 func _initialize() -> void:
 	for t: String in ["test_generation", "test_gather", "test_build_and_upgrade",
 			"test_cancel_refunds", "test_placement_rules", "test_bush_regrows",
-			"test_passive_colony_dies", "test_active_colony_survives"]:
+			"test_save_round_trip", "test_bad_saves_ignored", "test_passive_colony_dies", "test_active_colony_survives"]:
 		if call(t) != true:
 			failed += 1
 			push_error("FAIL %s: did not finish" % t)
@@ -120,6 +121,36 @@ func test_bush_regrows() -> bool:
 	run_hours(colony, 10)
 	check(colony.regrowing.size() == 1, "bush picked")
 	check(colony.marked.size() == 1, "bush stays marked")
+	return true
+
+
+## Une partie rechargée doit se dérouler exactement comme l'originale.
+func test_save_round_trip() -> bool:
+	for hours: float in [3.0, 9.0, 20.0, 60.0]:
+		var colony := Colony.new(PLANET, 5)
+		colony.stock[&"wood"] = 10
+		colony.place(SHELTER, find_site(colony))
+		mark_nearest(colony, Colony.Feature.BUSH, 8)
+		mark_nearest(colony, Colony.Feature.TREE, 10)
+		run_hours(colony, hours)
+		check(SaveGame.write(colony, TEST_SAVE) == OK, "save written at %d h" % hours)
+		var copy := SaveGame.read(TEST_SAVE)
+		check(copy != null and copy.to_state() == colony.to_state(), "same state at %d h" % hours)
+		run_hours(colony, 50)
+		run_hours(copy, 50)
+		check(copy.to_state() == colony.to_state(), "same future from %d h" % hours)
+	SaveGame.erase(TEST_SAVE)
+	check(SaveGame.read(TEST_SAVE) == null, "erased")
+	return true
+
+
+func test_bad_saves_ignored() -> bool:
+	for content: String in ["", "x", "n'importe quoi, mais assez long pour un en-tête"]:
+		var file := FileAccess.open(TEST_SAVE, FileAccess.WRITE)
+		file.store_string(content)
+		file.close()
+		check(SaveGame.read(TEST_SAVE) == null, "bad save ignored")
+	SaveGame.erase(TEST_SAVE)
 	return true
 
 
