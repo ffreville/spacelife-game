@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="BuildingData" format=3]
+
+[ext_resource type="Script" path="res://data/building_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"field"
+display_name = "Champ"
+description = "Donne 6 nourriture toutes les 30 h environ. La tempête abîme les cultures."
+size = Vector2i(3, 2)
+wood_cost = 8
+work_hours = 4.0
+beds = 0
+storm_wear_per_hour = 0.0
+harvest_food = 6
+grow_hours = 30.0

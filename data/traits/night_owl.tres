@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="TraitData" format=3]
+
+[ext_resource type="Script" path="res://data/trait_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"night_owl"
+display_name = "Peu de sommeil"
+description = "Se fatigue lentement, mais mange un peu plus."
+fatigue = 0.7
+hunger = 1.15

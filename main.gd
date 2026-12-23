@@ -1,9 +1,8 @@
 extends Node
 ## Relie la simulation, l'affichage et les commandes du joueur.
 
-enum Tool { SELECT, GATHER, SHELTER, UPGRADE, CANCEL }
+enum Tool { SELECT, GATHER, BUILD, UPGRADE, CANCEL }
 
-const SHELTER := preload("res://data/buildings/shelter.tres")
 const SPEEDS: Array[float] = [0.0, 1.0, 2.0, 4.0]
 const MAX_TICKS_PER_FRAME := 20
 ## Durée du décollage avant l'écran de fin.
@@ -14,6 +13,8 @@ const AUTOSAVE_SECONDS := 20.0
 
 var colony: Colony
 var tool := Tool.SELECT
+## Bâtiment à poser avec l'outil BUILD.
+var build_data: BuildingData
 var speed_index := 1
 
 var _last_speed := 1
@@ -23,20 +24,28 @@ var _drag_start := Vector2i(-1, -1)
 
 @onready var world: Node2D = $WorldView
 @onready var hud: Control = $UI/Hud
-@onready var ship_panel: PanelContainer = $UI/ShipPanel
+@onready var ship_panel: FloatingPanel = $UI/ShipPanel
+@onready var team_panel: FloatingPanel = $UI/TeamPanel
+@onready var pod_panel: FloatingPanel = $UI/PodPanel
+@onready var build_panel: FloatingPanel = $UI/BuildPanel
+@onready var panels: Array[FloatingPanel] = [ship_panel, team_panel, pod_panel, build_panel]
 @onready var menu: ColorRect = $UI/Menu
 @onready var sound: Node = $Sound
 
 
 func _ready() -> void:
-	hud.tool_chosen.connect(set_tool)
+	hud.tool_chosen.connect(choose_tool)
+	build_panel.building_chosen.connect(_on_building_chosen)
 	hud.speed_chosen.connect(set_speed)
 	hud.restart_requested.connect(new_game)
 	hud.menu_requested.connect(open_menu)
 	hud.alert_requested.connect(toggle_alert)
 	world.thundered.connect(sound.play.bind(&"thunder"))
 	hud.button_pressed.connect(sound.play.bind(&"click"))
-	hud.ship_requested.connect(ship_panel.toggle)
+	hud.ship_requested.connect(toggle_panel.bind(ship_panel))
+	hud.team_requested.connect(toggle_panel.bind(team_panel))
+	hud.pod_requested.connect(toggle_panel.bind(pod_panel))
+	pod_panel.rescue_toggled.connect(_on_rescue_toggled)
 	ship_panel.ordered.connect(_on_ship_ordered)
 	menu.new_game_requested.connect(new_game)
 	menu.volume_changed.connect(sound.set_volume)
@@ -86,12 +95,32 @@ func _notification(what: int) -> void:
 
 func _on_ended(ending: StringName) -> void:
 	SaveGame.erase()
-	ship_panel.hide()
+	_close_panels()
 	if ending == &"departure":
 		world.start_launch()
 		await get_tree().create_timer(LAUNCH_SECONDS).timeout
 	sound.play(&"defeat" if ending == &"lost" else &"victory")
 	hud.show_end()
+
+
+## Ouvre ou ferme un panneau ; un seul est ouvert à la fois.
+func toggle_panel(panel: FloatingPanel) -> void:
+	var opening := not panel.visible and not colony.finished and (panel != pod_panel or colony.pod != null)
+	_close_panels()
+	panel.visible = opening
+
+
+## Renvoie vrai si un panneau était ouvert.
+func _close_panels() -> bool:
+	var was_open := panels.any(func(p: FloatingPanel) -> bool: return p.visible)
+	for panel in panels:
+		panel.hide()
+	return was_open
+
+
+func _on_rescue_toggled() -> void:
+	colony.toggle_rescue()
+	sound.play(&"place")
 
 
 func toggle_alert() -> void:
@@ -124,7 +153,8 @@ func _start(new_colony: Colony, message: String) -> void:
 	if message:
 		hud.add_log(message)
 	world.setup(colony)
-	ship_panel.setup(colony)
+	for panel in panels:
+		panel.setup(colony)
 	set_speed(1)
 	set_tool(Tool.SELECT)
 
@@ -136,10 +166,26 @@ func set_speed(index: int) -> void:
 	hud.show_speed(index)
 
 
+## Construire passe d'abord par le choix du bâtiment ; les autres outils sont immédiats.
+func choose_tool(new_tool: Tool) -> void:
+	if new_tool == Tool.BUILD:
+		set_tool(Tool.SELECT)
+		toggle_panel(build_panel)
+	else:
+		set_tool(new_tool)
+
+
+func _on_building_chosen(data: BuildingData) -> void:
+	_close_panels()
+	build_data = data
+	sound.play(&"click")
+	set_tool(Tool.BUILD)
+
+
 func set_tool(new_tool: Tool) -> void:
 	tool = new_tool
 	_drag_start = Vector2i(-1, -1)
-	hud.show_tool(tool)
+	hud.show_tool(tool, build_data)
 
 
 func _process(delta: float) -> void:
@@ -156,19 +202,22 @@ func _process(delta: float) -> void:
 	_update_preview()
 	world.refresh(_time_bank / step)
 	hud.refresh(world.hovered_cell())
-	ship_panel.refresh()
+	for panel in panels:
+		panel.refresh()
 
 
 func _update_preview() -> void:
 	var cell: Vector2i = world.hovered_cell()
 	world.preview = Rect2i()
+	world.preview_radius = 0.0
 	match tool:
 		Tool.GATHER, Tool.CANCEL:
 			world.preview = _drag_area(cell) if _drag_start.x >= 0 else Rect2i(cell, Vector2i.ONE)
 			world.preview_ok = tool == Tool.GATHER
-		Tool.SHELTER:
-			world.preview = Rect2i(cell, SHELTER.size)
-			world.preview_ok = colony.can_afford(SHELTER) and colony.is_area_free(SHELTER, cell)
+		Tool.BUILD:
+			world.preview = Rect2i(cell, build_data.size)
+			world.preview_ok = colony.can_afford(build_data) and colony.is_area_free(build_data, cell)
+			world.preview_radius = build_data.protection_radius
 		Tool.UPGRADE:
 			var building := colony.building_at(cell)
 			world.preview = Rect2i(building.cell, building.size) if building else Rect2i(cell, Vector2i.ONE)
@@ -198,20 +247,19 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_3: set_speed(3)
 		match event.keycode:
 			KEY_ESCAPE:
-				if ship_panel.visible:
-					ship_panel.hide()
-				elif tool == Tool.SELECT:
-					open_menu()
-				else:
-					set_tool(Tool.SELECT)
-			KEY_R: set_tool(Tool.GATHER)
-			KEY_B: set_tool(Tool.SHELTER)
+				if not _close_panels():
+					if tool == Tool.SELECT:
+						open_menu()
+					else:
+						set_tool(Tool.SELECT)
+			KEY_R: choose_tool(Tool.GATHER)
+			KEY_B: choose_tool(Tool.BUILD)
 			KEY_U: set_tool(Tool.UPGRADE)
 			KEY_X: set_tool(Tool.CANCEL)
 			KEY_A: toggle_alert()
-			KEY_V:
-				if not colony.finished:
-					ship_panel.toggle()
+			KEY_V: toggle_panel(ship_panel)
+			KEY_E: toggle_panel(team_panel)
+			KEY_C: toggle_panel(pod_panel)
 
 
 func _on_click(cell: Vector2i, pressed: bool) -> void:
@@ -224,14 +272,16 @@ func _on_click(cell: Vector2i, pressed: bool) -> void:
 	elif pressed and colony.in_bounds(cell):
 		if tool == Tool.SELECT:
 			if colony.features.get(cell) == Colony.Feature.WRECK:
-				ship_panel.toggle()
-		elif tool == Tool.SHELTER:
-			if colony.place(SHELTER, cell):
+				toggle_panel(ship_panel)
+			elif colony.pod and colony.pod.cell == cell:
+				toggle_panel(pod_panel)
+		elif tool == Tool.BUILD:
+			if colony.place(build_data, cell):
 				sound.play(&"place")
 				set_tool(Tool.SELECT)
 			else:
 				sound.play(&"error")
-				hud.add_log("Impossible : place occupée ou bois insuffisant.")
+				hud.add_log("Impossible : place occupée ou ressources insuffisantes.")
 		elif tool == Tool.UPGRADE:
 			if colony.upgrade(colony.building_at(cell)):
 				sound.play(&"place")

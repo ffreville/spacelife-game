@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="BuildingData" format=3]
+
+[ext_resource type="Script" path="res://data/building_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"lightning_rod"
+display_name = "Paratonnerre"
+description = "Protège bâtiments et cultures à 6 cases : deux fois moins de dégâts de tempête."
+size = Vector2i(1, 1)
+metal_cost = 15
+work_hours = 3.0
+beds = 0
+storm_wear_per_hour = 0.0
+protection_radius = 6.0

@@ -1,3 +1,4 @@
+class_name WorldView
 extends Node2D
 ## Dessine la colonie avec des formes simples. Ne modifie jamais la simulation.
 
@@ -6,11 +7,15 @@ signal thundered
 const CELL := 32
 ## Durée d'un éclair, volontairement doux et espacé.
 const FLASH_SECONDS := 0.5
-const COLONIST_COLORS: Array[Color] = [Color("f2c14e"), Color("5bc0eb"), Color("e87ea1"), Color("9bc53d")]
+const COLONIST_COLORS: Array[Color] = [Color("f2c14e"), Color("5bc0eb"), Color("e87ea1"), Color("9bc53d"),
+	Color("b48ef0"), Color("ff8f5c"), Color("4fd1b5"), Color("d9d9d9")]
+const POD_FALL_SECONDS := 0.9
 
 var colony: Colony
 var preview := Rect2i()
 var preview_ok := true
+## Rayon de protection à montrer autour de l'aperçu, en cases.
+var preview_radius := 0.0
 
 var _blend := 1.0
 var _glow := _make_glow()
@@ -20,6 +25,9 @@ var _rain: CPUParticles2D
 var _flash := 0.0
 var _next_flash := 3.0
 var _launch_msec := -1
+## Capsule affichée et instant de son apparition, pour animer sa chute.
+var _pod: RescuePod
+var _pod_msec := 0
 var _hovered := Vector2i(-1, -1)
 
 @onready var ground: TileMapLayer = $Ground
@@ -67,6 +75,10 @@ func refresh(blend: float) -> void:
 	queue_redraw()
 
 
+static func colonist_color(index: int) -> Color:
+	return COLONIST_COLORS[index % COLONIST_COLORS.size()]
+
+
 func hovered_cell() -> Vector2i:
 	return _hovered
 
@@ -108,14 +120,17 @@ func _draw() -> void:
 	for i in colony.colonists.size():
 		if colony.ending == &"departure" and colony.colonists[i].alive:
 			continue  # à bord
-		_draw_colonist(colony.colonists[i], COLONIST_COLORS[i % COLONIST_COLORS.size()])
+		_draw_colonist(colony.colonists[i], colonist_color(i))
 	_draw_night()
+	_draw_pod()
 	if preview.has_area():
 		var area := Rect2(preview.position * CELL, preview.size * CELL).intersection(
 				Rect2(Vector2.ZERO, colony.planet.map_size * CELL))
 		var color := Color("7ee081") if preview_ok else Color("ff6b5e")
 		draw_rect(area, Color(color, 0.25))
 		draw_rect(area, color, false, 2.0)
+		if preview_radius > 0.0:
+			_draw_radius(Vector2(preview.position) + Vector2(preview.size - Vector2i.ONE) / 2.0, preview_radius)
 
 
 func _draw_feature(cell: Vector2i, feature: Colony.Feature) -> void:
@@ -138,6 +153,28 @@ func _draw_feature(cell: Vector2i, feature: Colony.Feature) -> void:
 			if not colony.regrowing.has(cell):
 				for offset: Vector2 in [Vector2(-5, 0), Vector2(4, -3), Vector2(1, 6)]:
 					draw_circle(center + offset, 2.5, Color("e0455e"))
+
+
+## Dessinée après la nuit pour rester bien visible.
+func _draw_pod() -> void:
+	if colony.pod != _pod:
+		_pod = colony.pod
+		_pod_msec = Time.get_ticks_msec()
+	if _pod == null:
+		return
+	var ground_point := Vector2(_pod.cell * CELL) + Vector2(CELL, CELL) / 2.0
+	var fall := minf((Time.get_ticks_msec() - _pod_msec) / 1000.0 / POD_FALL_SECONDS, 1.0)
+	var center := ground_point + Vector2(260, -700) * (1.0 - fall)
+	if fall < 1.0:
+		draw_line(center, center + Vector2(26, -70), Color(1.0, 0.6, 0.25, 0.8), 9.0)
+	else:
+		draw_circle(ground_point + Vector2(0, 5), 17, Color(0.12, 0.1, 0.09, 0.5))
+		var beat := fmod(Time.get_ticks_msec() / 1400.0, 1.0)
+		var beacon := Color("7ee081") if _pod.rescue_ordered else Color("8fe3ff")
+		draw_arc(ground_point, 14 + beat * 26, 0, TAU, 32, Color(beacon, 1.0 - beat), 2.0)
+	draw_circle(center, 11, Color("dfe6ee"))
+	draw_rect(Rect2(center + Vector2(-11, 1), Vector2(22, 4)), Color("e8603c"))
+	draw_circle(center + Vector2(0, -3), 4.5, Color("4fa3d9"))
 
 
 func start_launch() -> void:
@@ -226,14 +263,11 @@ func _draw_crates(area: Rect2) -> void:
 func _draw_building(building: Building) -> void:
 	var area := Rect2(building.cell * CELL, building.size * CELL).grow(-3)
 	if building.data:
-		var color := building.data.color
-		draw_rect(area, color.darkened(0.45))
-		draw_colored_polygon(PackedVector2Array([area.position + Vector2(0, 26),
-			area.position + Vector2(area.size.x / 2, 0), area.position + Vector2(area.size.x, 26)]), color)
-		draw_rect(Rect2(area.position + Vector2(area.size.x / 2 - 7, 34), Vector2(14, 24)), color.darkened(0.7))
-		if building.data.upgrade_to == null:
-			for x: float in [6.0, 42.0]:
-				draw_rect(Rect2(area.position + Vector2(x, 34), Vector2(10, 10)), Color("ffe08a"))
+		match building.data.id:
+			&"field": _draw_field(building)
+			&"workshop": _draw_workshop(area, building.data.color)
+			&"lightning_rod": _draw_rod(area)
+			_: _draw_house(area, building.data)
 	if building.data and building.integrity < 100.0:
 		var wear := Rect2(area.position + Vector2(4, -4), Vector2(area.size.x - 8, 5))
 		draw_rect(wear, Color(0, 0, 0, 0.6))
@@ -246,6 +280,55 @@ func _draw_building(building: Building) -> void:
 		var bar := Rect2(area.position + Vector2(4, area.size.y - 10), Vector2(area.size.x - 8, 6))
 		draw_rect(bar, Color(0, 0, 0, 0.6))
 		draw_rect(Rect2(bar.position, Vector2(bar.size.x * building.progress(), 6)), Color("f0d58c"))
+
+
+func _draw_house(area: Rect2, data: BuildingData) -> void:
+	var color := data.color
+	draw_rect(area, color.darkened(0.45))
+	draw_colored_polygon(PackedVector2Array([area.position + Vector2(0, 26),
+		area.position + Vector2(area.size.x / 2, 0), area.position + Vector2(area.size.x, 26)]), color)
+	draw_rect(Rect2(area.position + Vector2(area.size.x / 2 - 7, 34), Vector2(14, 24)), color.darkened(0.7))
+	if data.upgrade_to == null:
+		for x: float in [6.0, 42.0]:
+			draw_rect(Rect2(area.position + Vector2(x, 34), Vector2(10, 10)), Color("ffe08a"))
+
+
+func _draw_field(building: Building) -> void:
+	var area := Rect2(building.cell * CELL, building.size * CELL).grow(-2)
+	draw_rect(area, Color("5a4030"))
+	var ratio := building.growth / building.data.grow_hours
+	for row in 4:
+		var y := area.position.y + 8 + row * 15
+		draw_line(Vector2(area.position.x + 4, y + 5), Vector2(area.end.x - 4, y + 5), Color("452f22"), 2.0)
+		for i in 8:
+			var foot := Vector2(area.position.x + 9 + i * 11, y + 5)
+			draw_line(foot, foot - Vector2(0, 2 + 9 * ratio), Color("7fb04a"), 2.0)
+			if building.is_ripe():
+				draw_circle(foot - Vector2(0, 11), 2.5, Color("f2c14e"))
+
+
+func _draw_workshop(area: Rect2, color: Color) -> void:
+	draw_rect(Rect2(area.position + Vector2(42, 0), Vector2(8, 20)), color.darkened(0.5))
+	draw_rect(Rect2(area.position + Vector2(0, 14), area.size - Vector2(0, 14)), color)
+	draw_rect(Rect2(area.position + Vector2(0, 14), Vector2(area.size.x, 7)), color.darkened(0.35))
+	draw_rect(Rect2(area.position + Vector2(8, 34), Vector2(16, 24)), color.darkened(0.6))
+	var gear := area.position + Vector2(41, 38)
+	for i in 4:
+		var arm := Vector2.from_angle(i * PI / 4.0) * 10.0
+		draw_line(gear - arm, gear + arm, Color("d9a05b"), 4.0)
+	draw_circle(gear, 6.5, Color("d9a05b"))
+	draw_circle(gear, 2.5, color.darkened(0.6))
+
+
+func _draw_rod(area: Rect2) -> void:
+	var foot := area.position + Vector2(area.size.x / 2, area.size.y)
+	draw_rect(Rect2(foot - Vector2(8, 6), Vector2(16, 6)), Color("59616e"))
+	draw_line(foot, foot - Vector2(0, 38), Color("c9d2df"), 3.0)
+	draw_circle(foot - Vector2(0, 39), 4, Color("ffe08a"))
+
+
+func _draw_radius(cell: Vector2, radius: float) -> void:
+	draw_arc((cell + Vector2.ONE / 2.0) * CELL, radius * CELL, 0, TAU, 64, Color("ffe08a"), 2.0)
 
 
 func _draw_colonist(c: Colonist, color: Color) -> void:
@@ -293,7 +376,7 @@ func _draw_night() -> void:
 			if _launch_msec < 0:
 				_draw_glow(wreck_center, 260, Color(1.0, 0.75, 0.45, 0.5 * dark))
 	for building in colony.buildings:
-		if building.data:
+		if building.data and building.data.beds > 0:
 			var center := Vector2(building.cell * CELL) + Vector2(building.size * CELL) / 2.0
 			var strength := 0.6 if building.data.upgrade_to == null else 0.35
 			_draw_glow(center + Vector2(0, 8), 90, Color(1.0, 0.7, 0.3, strength * dark))

@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="TraitData" format=3]
+
+[ext_resource type="Script" path="res://data/trait_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"tough"
+display_name = "Peau dure"
+description = "Résiste au froid et aux tempêtes, mais marche lentement."
+exposure = 0.4
+walk = 0.85

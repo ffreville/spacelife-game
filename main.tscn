@@ -7,6 +7,9 @@
 [ext_resource type="Script" path="res://view/sound_board.gd" id="5"]
 [ext_resource type="Script" path="res://view/menu.gd" id="6"]
 [ext_resource type="Script" path="res://view/ship_panel.gd" id="7"]
+[ext_resource type="Script" path="res://view/team_panel.gd" id="8"]
+[ext_resource type="Script" path="res://view/pod_panel.gd" id="9"]
+[ext_resource type="Script" path="res://view/build_panel.gd" id="10"]
 
 [node name="Main" type="Node"]
 script = ExtResource("1")
@@ -33,6 +36,15 @@ script = ExtResource("4")
 
 [node name="ShipPanel" type="PanelContainer" parent="UI"]
 script = ExtResource("7")
+
+[node name="TeamPanel" type="PanelContainer" parent="UI"]
+script = ExtResource("8")
+
+[node name="PodPanel" type="PanelContainer" parent="UI"]
+script = ExtResource("9")
+
+[node name="BuildPanel" type="PanelContainer" parent="UI"]
+script = ExtResource("10")
 
 [node name="Menu" type="ColorRect" parent="UI"]
 script = ExtResource("6")

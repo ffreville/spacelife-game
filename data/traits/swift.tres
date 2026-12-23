@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="TraitData" format=3]
+
+[ext_resource type="Script" path="res://data/trait_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"swift"
+display_name = "Pied léger"
+description = "Marche vite, mais se fatigue davantage."
+walk = 1.35
+fatigue = 1.15

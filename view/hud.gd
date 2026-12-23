@@ -7,6 +7,8 @@ signal restart_requested
 signal menu_requested
 signal ship_requested
 signal alert_requested
+signal team_requested
+signal pod_requested
 ## N'importe quel bouton de la barre a été cliqué.
 signal button_pressed
 
@@ -15,25 +17,29 @@ const TOP_HEIGHT := 44
 const BOTTOM_HEIGHT := 60
 const MAX_LOGS := 6
 # Même ordre que l'enum Tool de main.gd.
-const TOOLS: Array[String] = ["Observer (Échap)", "Récolter (R)", "Abri : 10 bois (B)",
+const TOOLS: Array[String] = ["Observer (Échap)", "Récolter (R)", "Construire (B)",
 	"Maison : 15 bois, 10 métal (U)", "Annuler (X)"]
 const HINTS: Array[String] = [
 	"Survolez la carte pour l'inspecter.",
 	"Glissez sur des arbres, rochers ou buissons à récolter.",
-	"Cliquez sur une zone libre de 2 x 2 cases.",
+	"%s : cliquez sur une zone libre de %d x %d.",
 	"Cliquez sur un abri terminé pour l'améliorer.",
 	"Glissez pour annuler des récoltes ou des chantiers (remboursés).",
 ]
+const GAUGES: Array[String] = ["Satiété", "Énergie", "Santé"]
+const GAUGE_COLORS: Array[Color] = [Color("e0a045"), Color("5b9bd5"), Color("6cbf6c")]
 const SPEEDS: Array[String] = ["Pause", "x1", "x2", "x4"]
 
 var _colony: Colony
 var _logs: Array[String] = []
 var _tool := 0
+var _build_data: BuildingData
 
 var _stock_label: Label
 var _time_label: Label
 var _storm_label: Label
 var _alert_button: Button
+var _pod_button: Button
 var _hint_label: Label
 var _log_label: Label
 var _goal_label: Label
@@ -58,11 +64,7 @@ func setup(colony: Colony) -> void:
 	_logs.clear()
 	_colony.logged.connect(add_log)
 	_end_screen.hide()
-	for child in _cards.get_children():
-		child.queue_free()
 	_card_nodes.clear()
-	for colonist in colony.colonists:
-		_add_card(colonist)
 	_log_label.text = ""
 
 
@@ -72,8 +74,9 @@ func add_log(text: String) -> void:
 	_log_label.text = "\n".join(_logs)
 
 
-func show_tool(tool: int) -> void:
+func show_tool(tool: int, build_data: BuildingData) -> void:
 	_tool = tool
+	_build_data = build_data
 	_tool_buttons[tool].button_pressed = true  # le groupe relâche les autres
 
 
@@ -90,7 +93,17 @@ func refresh(hovered: Vector2i) -> void:
 	_storm_label.modulate = Color("ff8a6b") if _colony.is_storm() else Color("ffd166")
 	_alert_button.set_pressed_no_signal(_colony.alert)
 	var info := _describe(hovered)
-	_hint_label.text = info if _tool == 0 and info else HINTS[_tool]
+	if _tool == 0 and info:
+		_hint_label.text = info
+	elif _tool == 2:
+		_hint_label.text = HINTS[_tool] % [_build_data.display_name, _build_data.size.x, _build_data.size.y]
+	else:
+		_hint_label.text = HINTS[_tool]
+	_pod_button.visible = _colony.pod != null
+	if _colony.pod:
+		_pod_button.text = "Capsule : %d h d'air (C)" % ceili(_colony.pod.oxygen)
+	if _card_nodes.size() != _colony.alive_count():
+		_rebuild_cards()
 	for card in _card_nodes:
 		var c: Colonist = card.colonist
 		card.status.text = c.status()
@@ -112,23 +125,49 @@ func _storm_text() -> String:
 	return ""
 
 
+## Guide les premières minutes, tant que rien n'est construit. Déduit de l'état : rien à sauvegarder.
+func _first_steps() -> String:
+	if not _colony.buildings.is_empty() or _colony.is_ship_gone():
+		return ""
+	var wood: int = _colony.stock[&"wood"]
+	if wood >= 10:
+		return "Premiers pas : construisez un abri avant la nuit. Appuyez sur B, puis choisissez sa place."
+	if _colony.marked.is_empty():
+		return "Premiers pas : appuyez sur R, puis glissez sur des arbres et des buissons pour les récolter."
+	return "Premiers pas : l'équipe récolte. Il faut 10 bois pour un abri (%d / 10)." % wood
+
+
 func _goal_text() -> String:
+	var first_steps := _first_steps()
+	if first_steps:
+		return first_steps
 	if _colony.is_ship_gone():
 		return "Fonder une colonie :\n- maisons : %d / %d places\n- réserves : %d / %d nourriture" % [
-			_colony.house_beds(), _colony.alive_count(), _colony.stock[&"food"], _colony.planet.settle_food]
+			_colony.house_beds(), _colony.alive_count(), _colony.stock[&"food"], _colony.settle_food()]
 	if _colony.repaired_count() == _colony.ship.size():
-		return "Le vaisseau est prêt : décollez depuis le panneau Épave, avec %d nourriture à bord." % _colony.planet.departure_food
+		return "Le vaisseau est prêt : décollez depuis le panneau Épave, avec %d nourriture à bord." % _colony.departure_food()
 	var text := "Réparer le vaisseau pour repartir (%d / %d), ou le démonter et rester." % [
 		_colony.repaired_count(), _colony.ship.size()]
 	return text if _colony.is_camp_heated() else text + "\nLes nuits dehors sont glaciales !"
 
 
 func _describe(cell: Vector2i) -> String:
+	for c in _colony.colonists:
+		if c.alive and c.cell() == cell:
+			return "%s (%s). %s : %s" % [c.name, Colonist.WORK_NAMES[c.profession].to_lower(),
+				c.quirk.display_name.to_lower(), c.quirk.description.to_lower()]
+	if _colony.pod and _colony.pod.cell == cell:
+		return "Capsule de survie : cliquez pour voir qui est à bord"
 	var building := _colony.building_at(cell)
 	if building:
 		if building.target:
 			return "Chantier : %s (%d %%)" % [building.target.display_name, building.progress() * 100]
-		var text := "%s : %d places" % [building.data.display_name, building.data.beds]
+		var text := building.data.display_name
+		if building.is_field():
+			text += " : prêt à récolter" if building.is_ripe() \
+					else " : récolte dans %d h" % ceili(building.data.grow_hours - building.growth)
+		elif building.data.beds > 0:
+			text += " : %d places" % building.data.beds
 		return text if building.integrity >= 100.0 else text + ", solidité %d %%" % ceili(building.integrity)
 	match _colony.features.get(cell, Colony.Feature.NONE):
 		Colony.Feature.TREE: return "Arbre : 3 bois"
@@ -216,6 +255,13 @@ func _build_top_bar() -> void:
 	_add_bar(PRESET_TOP_WIDE, 0, 0, 0, TOP_HEIGHT).add_child(row)
 	_stock_label = _add_label(row, 17)
 	_stock_label.size_flags_horizontal = SIZE_EXPAND_FILL
+	_pod_button = Button.new()
+	_pod_button.focus_mode = Control.FOCUS_NONE
+	_pod_button.modulate = Color("8fe3ff")
+	_pod_button.pressed.connect(func() -> void:
+		button_pressed.emit()
+		pod_requested.emit())
+	row.add_child(_pod_button)
 	_storm_label = _add_label(row, 17)
 	_storm_label.size_flags_horizontal = SIZE_EXPAND_FILL
 	_time_label = _add_label(row, 17)
@@ -244,6 +290,13 @@ func _build_bottom_bar() -> void:
 		button_pressed.emit()
 		ship_requested.emit())
 	row.add_child(ship_button)
+	var team_button := Button.new()
+	team_button.text = "Équipe (E)"
+	team_button.focus_mode = Control.FOCUS_NONE
+	team_button.pressed.connect(func() -> void:
+		button_pressed.emit()
+		team_requested.emit())
+	row.add_child(team_button)
 	_alert_button = Button.new()
 	_alert_button.text = "À l'abri ! (A)"
 	_alert_button.toggle_mode = true
@@ -272,8 +325,14 @@ func _build_sidebar() -> void:
 	_goal_label = _add_label(column, 14, Color("a9b2c3"))
 	_goal_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_add_label(column, 17).text = "Colons"
+	var legend := HBoxContainer.new()
+	column.add_child(legend)
+	for i in GAUGES.size():
+		var label := _add_label(legend, 12, GAUGE_COLORS[i])
+		label.text = GAUGES[i]
+		label.size_flags_horizontal = SIZE_EXPAND_FILL
 	_cards = VBoxContainer.new()
-	_cards.add_theme_constant_override("separation", 12)
+	_cards.add_theme_constant_override("separation", 8)
 	column.add_child(_cards)
 	_add_label(column, 17).text = "Journal"
 	_log_label = _add_label(column, 13, Color("a9b2c3"))
@@ -282,39 +341,49 @@ func _build_sidebar() -> void:
 	_log_label.clip_text = true  # les messages les plus anciens s'effacent en bas
 
 
-func _add_card(colonist: Colonist) -> void:
+## Seules les personnes en vie ont une fiche.
+func _rebuild_cards() -> void:
+	for child in _cards.get_children():
+		_cards.remove_child(child)
+		child.queue_free()
+	_card_nodes.clear()
+	for i in _colony.colonists.size():
+		if _colony.colonists[i].alive:
+			_add_card(_colony.colonists[i], WorldView.colonist_color(i))
+
+
+func _add_card(colonist: Colonist, color: Color) -> void:
 	var card := VBoxContainer.new()
+	card.add_theme_constant_override("separation", 1)
 	_cards.add_child(card)
 	var header := HBoxContainer.new()
 	card.add_child(header)
-	var color: Color = $"../../WorldView".COLONIST_COLORS[_card_nodes.size() % 4]
 	var name_label := _add_label(header, 15, color)
 	name_label.text = colonist.name
-	name_label.size_flags_horizontal = SIZE_EXPAND_FILL
+	var job := _add_label(header, 12, Color("a9b2c3"))
+	job.text = Colonist.WORK_NAMES[colonist.profession].to_lower()
+	job.size_flags_horizontal = SIZE_EXPAND_FILL
+	var status := _add_label(header, 13, Color("a9b2c3"))
+	var gauges := HBoxContainer.new()
+	card.add_child(gauges)
 	_card_nodes.append({
 		colonist = colonist,
-		status = _add_label(header, 13, Color("a9b2c3")),
-		satiety = _add_gauge(card, "Satiété", Color("e0a045")),
-		energy = _add_gauge(card, "Énergie", Color("5b9bd5")),
-		health = _add_gauge(card, "Santé", Color("6cbf6c")),
+		status = status,
+		satiety = _add_gauge(gauges, GAUGE_COLORS[0]),
+		energy = _add_gauge(gauges, GAUGE_COLORS[1]),
+		health = _add_gauge(gauges, GAUGE_COLORS[2]),
 	})
 
 
-func _add_gauge(parent: Control, text: String, color: Color) -> ProgressBar:
-	var row := HBoxContainer.new()
-	parent.add_child(row)
-	var label := _add_label(row, 12, Color("a9b2c3"))
-	label.text = text
-	label.custom_minimum_size.x = 56
+func _add_gauge(parent: Control, color: Color) -> ProgressBar:
 	var bar := ProgressBar.new()
 	bar.show_percentage = false
 	bar.custom_minimum_size.y = 8
 	bar.size_flags_horizontal = SIZE_EXPAND_FILL
-	bar.size_flags_vertical = SIZE_SHRINK_CENTER
 	var fill := StyleBoxFlat.new()
 	fill.bg_color = color
 	bar.add_theme_stylebox_override("fill", fill)
-	row.add_child(bar)
+	parent.add_child(bar)
 	return bar
 
 

@@ -13,6 +13,9 @@ enum Feature { NONE, TREE, ROCK, BUSH, WRECK }
 const BUILDINGS: Array[BuildingData] = [
 	preload("res://data/buildings/shelter.tres"),
 	preload("res://data/buildings/house.tres"),
+	preload("res://data/buildings/field.tres"),
+	preload("res://data/buildings/workshop.tres"),
+	preload("res://data/buildings/lightning_rod.tres"),
 ]
 
 const SHIP: Array[ShipSectionData] = [
@@ -20,8 +23,8 @@ const SHIP: Array[ShipSectionData] = [
 	preload("res://data/ship/power.tres"),
 	preload("res://data/ship/engine.tres"),
 ]
-## Au plus deux colons au vaisseau, pour que la récolte continue.
-const MAX_SHIP_CREW := 2
+## Au plus deux colons au vaisseau (ou la moitié), pour que la récolte continue.
+const MIN_SHIP_CREW := 2
 
 const TICKS_PER_SECOND := 10
 const DAWN_HOUR := 6.0
@@ -38,6 +41,14 @@ const HUNGRY := 35.0
 const MEAL := 40.0
 
 const GATHER_HOURS := 1.2
+const RESCUE_HOURS := 1.0
+## Distance minimale entre l'épave et une capsule ou un jeune arbre, en cases.
+const WILD_MIN_DISTANCE := 8.0
+const HARVEST_HOURS := 2.0
+## Heures de pousse perdues par heure de tempête.
+const STORM_CROP_LOSS := 2.0
+## Part des dégâts de tempête qui reste près d'un paratonnerre.
+const PROTECTED_DAMAGE := 0.5
 const STORM_WALK_FACTOR := 0.6
 const MEND_PER_HOUR := 20.0
 ## Solidité rendue par unité de bois.
@@ -49,6 +60,13 @@ const YIELDS := {
 	Feature.ROCK: [&"metal", 3],
 	Feature.BUSH: [&"food", 2],
 }
+const GATHER_WORK := {
+	Feature.TREE: Colonist.Work.WOOD,
+	Feature.ROCK: Colonist.Work.MINING,
+	Feature.BUSH: Colonist.Work.FORAGING,
+}
+## Nourriture en plus par buisson pour une personne dont c'est le métier.
+const FORAGER_BONUS := 1
 const GATHER_SOUNDS := {Feature.TREE: &"chop", Feature.ROCK: &"mine", Feature.BUSH: &"pick"}
 
 var planet: PlanetData
@@ -68,6 +86,9 @@ var storm_start := 0.0
 var storm_end := 0.0
 ## Ordre du joueur : tout le monde se met à l'abri. Levé à la fin de la tempête.
 var alert := false
+## Capsule de survie en attente, ou null.
+var pod: RescuePod
+var next_pod_hour := 0.0
 var finished := false
 var ending: StringName = &""
 
@@ -88,6 +109,7 @@ func _init(p_planet: PlanetData, map_seed: int) -> void:
 		ship.append(ShipSection.new(data))
 	_generate(map_seed)
 	_schedule_storm(planet.first_storm_hour * _rng.randf_range(0.9, 1.1))
+	next_pod_hour = planet.first_pod_hour * _rng.randf_range(0.9, 1.1)
 
 
 # --- Temps ---
@@ -117,7 +139,11 @@ func tick() -> void:
 		_was_night = is_night()
 		logged.emit("La nuit tombe." if _was_night else "Jour %d : le soleil se lève." % day())
 		sounded.emit(&"night" if _was_night else &"dawn")
+		if not _was_night:
+			_grow_trees()
 	_update_storm()
+	_update_pod()
+	_update_fields()
 	for cell: Vector2i in regrowing.keys():
 		regrowing[cell] -= _hours_per_tick
 		if regrowing[cell] <= 0.0:
@@ -175,6 +201,15 @@ func _schedule_storm(start: float) -> void:
 	storm_end = start + planet.storm_hours * _rng.randf_range(0.8, 1.2)
 
 
+func _grow_trees() -> void:
+	var missing := planet.trees - features.values().count(Feature.TREE)
+	for i in mini(missing, planet.trees_per_day):
+		var cell := _find_wild_cell()
+		if cell.x >= 0:
+			features[cell] = Feature.TREE
+			_grid.set_point_solid(cell)
+
+
 func _update_storm() -> void:
 	if is_storm_forecast() and not _was_forecast:
 		logged.emit("Une tempête approche !")
@@ -192,9 +227,23 @@ func _update_storm() -> void:
 	for building: Building in buildings.duplicate():
 		if building.data == null:
 			continue
-		building.integrity -= building.data.storm_wear_per_hour * _hours_per_tick
+		building.integrity -= building.data.storm_wear_per_hour * _storm_exposure(building) * _hours_per_tick
 		if building.integrity <= 0.0:
 			_collapse(building)
+
+
+func _update_fields() -> void:
+	for building in buildings:
+		if building.is_field():
+			var rate := -STORM_CROP_LOSS * _storm_exposure(building) if is_storm() else 1.0
+			building.growth = clampf(building.growth + rate * _hours_per_tick, 0.0, building.data.grow_hours)
+
+
+func _storm_exposure(building: Building) -> float:
+	for other in buildings:
+		if other.data and other.center().distance_to(building.center()) < other.data.protection_radius:
+			return PROTECTED_DAMAGE
+	return 1.0
 
 
 func _collapse(building: Building) -> void:
@@ -205,6 +254,113 @@ func _collapse(building: Building) -> void:
 	buildings.erase(building)
 	for c in colonists:
 		if c.building == building:
+			c.clear_task()
+
+
+# --- Capsules de survie ---
+
+## Ordonne ou annule le sauvetage.
+func toggle_rescue() -> void:
+	if pod == null:
+		return
+	pod.rescue_ordered = not pod.rescue_ordered
+	if not pod.rescue_ordered:
+		_dismiss_rescuers()
+
+
+func _update_pod() -> void:
+	if pod == null:
+		if elapsed_hours() >= next_pod_hour:
+			_drop_pod()
+		return
+	pod.oxygen -= _hours_per_tick
+	if pod.oxygen <= 0.0:
+		logged.emit("La capsule de %s ne répond plus." % pod.survivor.name)
+		sounded.emit(&"death")
+		_remove_pod()
+	elif pod.rescue_ordered:
+		_send_rescuer()
+
+
+func _drop_pod() -> void:
+	var cell := _find_wild_cell()
+	if alive_count() >= planet.max_colonists or cell.x < 0:
+		next_pod_hour += 12.0
+		return
+	pod = RescuePod.new()
+	pod.cell = cell
+	pod.oxygen = planet.pod_oxygen_hours
+	pod.survivor = _make_survivor()
+	logged.emit("Une capsule de survie est tombée !")
+	sounded.emit(&"pod")
+
+
+## Case libre et accessible, loin de l'épave ; (-1, -1) si aucune n'est trouvée.
+func _find_wild_cell() -> Vector2i:
+	for attempt in 60:
+		var cell := Vector2i(_rng.randi_range(1, planet.map_size.x - 2), _rng.randi_range(1, planet.map_size.y - 2))
+		var occupied := features.has(cell) or building_at(cell) != null or (pod and pod.cell == cell) \
+				or colonists.any(func(c: Colonist) -> bool: return c.cell() == cell or cell in c.path)
+		if not occupied \
+				and cell.distance_to(wreck_cell + WRECK_SIZE / 2) >= WILD_MIN_DISTANCE \
+				and not _grid.get_id_path(_wreck_surroundings()[0], cell).is_empty():
+			return cell
+	return Vector2i(-1, -1)
+
+
+func _make_survivor() -> Colonist:
+	var used := colonists.map(func(c: Colonist) -> String: return c.name)
+	var names := planet.survivor_names.filter(func(n: String) -> bool: return n not in used)
+	var survivor := Colonist.new()
+	survivor.name = names[_rng.randi() % names.size()] if names else "Survivant %d" % colonists.size()
+	survivor.give_character(_rng.randi() % Colonist.WORK_NAMES.size() as Colonist.Work,
+			Colonist.TRAITS[_rng.randi() % Colonist.TRAITS.size()])
+	survivor.satiety = 45.0
+	survivor.energy = 55.0
+	survivor.health = 65.0
+	return survivor
+
+
+## Détache le colon disponible le plus proche, même s'il travaille.
+func _send_rescuer() -> void:
+	var best: Colonist = null
+	for c in colonists:
+		if c.task == Colonist.Task.RESCUE:
+			return
+		if not c.alive or c.task in [Colonist.Task.EAT, Colonist.Task.HAUL, Colonist.Task.SLEEP]:
+			continue
+		if best == null or c.position.distance_to(pod.cell) < best.position.distance_to(pod.cell):
+			best = c
+	if best:
+		_go(best, Colonist.Task.RESCUE, [pod.cell])
+
+
+func _rescue(c: Colonist) -> void:
+	if pod == null:
+		c.clear_task()
+		return
+	_strike(c, &"mine", 1.0)
+	if c.work < RESCUE_HOURS:
+		return
+	var survivor := pod.survivor
+	survivor.position = pod.cell
+	survivor.previous_position = survivor.position
+	colonists.append(survivor)
+	stock[&"food"] += planet.pod_food
+	logged.emit("%s rejoint la colonie, avec %d rations !" % [survivor.name, planet.pod_food])
+	sounded.emit(&"built")
+	_remove_pod()
+
+
+func _remove_pod() -> void:
+	pod = null
+	next_pod_hour = elapsed_hours() + planet.pod_gap_hours * _rng.randf_range(0.8, 1.2)
+	_dismiss_rescuers()
+
+
+func _dismiss_rescuers() -> void:
+	for c in colonists:
+		if c.task == Colonist.Task.RESCUE:
 			c.clear_task()
 
 
@@ -271,13 +427,21 @@ func cancel_ship_job(index: int) -> void:
 func can_launch() -> bool:
 	return not finished and not is_storm() and repaired_count() == ship.size() \
 			and ship.all(func(s: ShipSection) -> bool: return s.job == ShipSection.Job.NONE) \
-			and stock[&"food"] >= planet.departure_food
+			and stock[&"food"] >= departure_food()
+
+
+func departure_food() -> int:
+	return planet.departure_food_each * alive_count()
+
+
+func settle_food() -> int:
+	return planet.settle_food_base + planet.settle_food_each * alive_count()
 
 
 func launch() -> bool:
 	if not can_launch():
 		return false
-	stock[&"food"] -= planet.departure_food
+	stock[&"food"] -= departure_food()
 	sounded.emit(&"launch")
 	_finish(&"departure")
 	return true
@@ -293,7 +457,7 @@ func house_beds() -> int:
 
 
 func has_settled() -> bool:
-	return is_ship_gone() and house_beds() >= alive_count() and stock[&"food"] >= planet.settle_food
+	return is_ship_gone() and house_beds() >= alive_count() and stock[&"food"] >= settle_food()
 
 
 func is_camp_heated() -> bool:
@@ -345,13 +509,18 @@ func is_area_free(data: BuildingData, origin: Vector2i) -> bool:
 	for y in data.size.y:
 		for x in data.size.x:
 			var cell := origin + Vector2i(x, y)
-			if not in_bounds(cell) or features.has(cell) or building_at(cell):
+			if not in_bounds(cell) or features.has(cell) or building_at(cell) or (pod and pod.cell == cell):
 				return false
 	return true
 
 
+## Vrai si le bâtiment est unique et déjà construit ou en chantier.
+func is_already_built(data: BuildingData) -> bool:
+	return data.unique and buildings.any(func(b: Building) -> bool: return data in [b.data, b.target])
+
+
 func place(data: BuildingData, origin: Vector2i) -> bool:
-	if not can_afford(data) or not is_area_free(data, origin):
+	if is_already_built(data) or not can_afford(data) or not is_area_free(data, origin):
 		return false
 	var building := Building.new()
 	building.cell = origin
@@ -397,7 +566,7 @@ func _tick_colonist(c: Colonist) -> void:
 
 
 func _update_needs(c: Colonist) -> void:
-	c.satiety = maxf(c.satiety - HUNGER_PER_HOUR * _hours_per_tick, 0.0)
+	c.satiety = maxf(c.satiety - HUNGER_PER_HOUR * c.quirk.hunger * _hours_per_tick, 0.0)
 	var health_rate := HEAL_PER_HOUR if c.satiety > 20.0 else 0.0
 	if c.is_sleeping():
 		var rate := GROUND_SLEEP_PER_HOUR
@@ -405,12 +574,12 @@ func _update_needs(c: Colonist) -> void:
 			rate = c.building.data.sleep_per_hour
 			health_rate += c.building.data.heal_per_hour
 		elif is_night() and not c.in_ship and not is_camp_heated():
-			health_rate = -planet.cold_per_hour
+			health_rate = -planet.cold_per_hour * c.quirk.exposure
 		c.energy = minf(c.energy + rate * _hours_per_tick, 100.0)
 	else:
-		c.energy = maxf(c.energy - FATIGUE_PER_HOUR * _hours_per_tick, 0.0)
+		c.energy = maxf(c.energy - FATIGUE_PER_HOUR * c.quirk.fatigue * _hours_per_tick, 0.0)
 	if is_storm() and not c.is_sheltered():
-		health_rate = minf(health_rate, 0.0) - planet.storm_harm_per_hour
+		health_rate = minf(health_rate, 0.0) - planet.storm_harm_per_hour * c.quirk.exposure
 	if c.satiety <= 0.0:
 		health_rate -= STARVATION_PER_HOUR
 	c.health = clampf(c.health + health_rate * _hours_per_tick, 0.0, 100.0)
@@ -422,7 +591,7 @@ func _update_needs(c: Colonist) -> void:
 
 
 func _check_urgent_needs(c: Colonist) -> void:
-	if c.task in [Colonist.Task.EAT, Colonist.Task.HAUL]:
+	if c.task in [Colonist.Task.EAT, Colonist.Task.HAUL, Colonist.Task.RESCUE]:
 		return
 	var sleeping := c.task == Colonist.Task.SLEEP
 	if stock[&"food"] > 0 and c.satiety < (10.0 if sleeping else HUNGRY):
@@ -467,17 +636,37 @@ func _choose_task(c: Colonist) -> void:
 	c.idle_ticks += 1
 	if c.idle_ticks % 5 != 1:  # inutile de rechercher du travail à chaque pas
 		return
+	for level: int in [Colonist.Priority.HIGH, Colonist.Priority.NORMAL]:
+		if c.priorities[Colonist.Work.BUILDING] == level \
+				and (_choose_construction(c) or _choose_mending(c) or _choose_ship_work(c)):
+			return
+		if _choose_gathering(c, level):
+			return
+
+
+func _choose_construction(c: Colonist) -> bool:
 	for building in buildings:
 		if building.target and _go(c, Colonist.Task.BUILD, building.cells()):
 			c.building = building
-			return
-	if _choose_mending(c) or _choose_ship_work(c):
-		return
+			return true
+	return false
+
+
+func _choose_gathering(c: Colonist, level: int) -> bool:
+	var foraging := c.priorities[Colonist.Work.FORAGING]
+	# Quand les réserves baissent, la cueillette passe en priorité pour tous ceux qui l'acceptent.
 	var food_first := stock[&"food"] < alive_count() * 3
+	if food_first and foraging != Colonist.Priority.NEVER:
+		foraging = Colonist.Priority.HIGH
+	if foraging == level and _choose_harvest(c):
+		return true
 	var jobs: Array[Vector2i] = []
 	var scores: Dictionary[Vector2i, float] = {}
 	for cell in marked:
 		if regrowing.has(cell) or _is_claimed(cell):
+			continue
+		var kind: Colonist.Work = GATHER_WORK[features[cell]]
+		if (foraging if kind == Colonist.Work.FORAGING else c.priorities[kind]) != level:
 			continue
 		jobs.append(cell)
 		scores[cell] = c.position.distance_to(cell)
@@ -487,7 +676,18 @@ func _choose_task(c: Colonist) -> void:
 	for cell in jobs:
 		if _go(c, Colonist.Task.GATHER, _surroundings(Rect2i(cell, Vector2i.ONE))):
 			c.target_cell = cell
-			return
+			return true
+	return false
+
+
+func _choose_harvest(c: Colonist) -> bool:
+	for building in buildings:
+		var taken := colonists.any(func(other: Colonist) -> bool:
+			return other.task == Colonist.Task.HARVEST and other.building == building)
+		if building.is_ripe() and not taken and _go(c, Colonist.Task.HARVEST, building.cells()):
+			c.building = building
+			return true
+	return false
 
 
 ## Remet en état les bâtiments usés, un colon par bâtiment, une fois le calme revenu.
@@ -507,7 +707,7 @@ func _choose_mending(c: Colonist) -> bool:
 func _choose_ship_work(c: Colonist) -> bool:
 	var crew := colonists.filter(func(other: Colonist) -> bool:
 		return other.task == Colonist.Task.SHIP).size()
-	if crew >= MAX_SHIP_CREW:
+	if crew >= maxi(MIN_SHIP_CREW, alive_count() / 2):
 		return false
 	for i in ship.size():
 		if ship[i].job != ShipSection.Job.NONE and _go(c, Colonist.Task.SHIP, _wreck_surroundings()):
@@ -528,6 +728,8 @@ func _perform(c: Colonist) -> void:
 		Colonist.Task.BUILD: _build(c)
 		Colonist.Task.SHIP: _work_on_ship(c)
 		Colonist.Task.MEND: _mend(c)
+		Colonist.Task.RESCUE: _rescue(c)
+		Colonist.Task.HARVEST: _harvest(c)
 		Colonist.Task.EAT: _eat(c)
 		Colonist.Task.SLEEP:
 			if not is_night() and c.energy >= 80.0 and not (alert and c.is_sheltered()):
@@ -539,12 +741,14 @@ func _gather(c: Colonist) -> void:
 		c.clear_task()
 		return
 	var feature := features[c.target_cell]
-	_strike(c, GATHER_SOUNDS[feature])
+	_strike(c, GATHER_SOUNDS[feature], _work_speed(c, GATHER_WORK[feature]))
 	if c.work < GATHER_HOURS:
 		return
 	c.carried_kind = YIELDS[feature][0]
 	c.carried_amount = YIELDS[feature][1]
 	if feature == Feature.BUSH:
+		if c.profession == Colonist.Work.FORAGING:
+			c.carried_amount += FORAGER_BONUS
 		regrowing[c.target_cell] = planet.bush_regrow_hours
 	else:
 		features.erase(c.target_cell)
@@ -553,10 +757,34 @@ func _gather(c: Colonist) -> void:
 	_go(c, Colonist.Task.HAUL, _wreck_surroundings())
 
 
+func _harvest(c: Colonist) -> void:
+	var field := c.building
+	if not field.is_ripe():  # la tempête a couché les plants
+		c.clear_task()
+		return
+	_strike(c, &"pick", _work_speed(c, Colonist.Work.FORAGING))
+	if c.work < HARVEST_HOURS:
+		return
+	c.carried_kind = &"food"
+	c.carried_amount = field.data.harvest_food
+	if c.profession == Colonist.Work.FORAGING:
+		c.carried_amount += FORAGER_BONUS
+	field.growth = 0.0
+	_go(c, Colonist.Task.HAUL, _wreck_surroundings())
+
+
+func _work_speed(c: Colonist, kind: Colonist.Work) -> float:
+	var bonus := 0.0
+	for building in buildings:
+		if building.data:
+			bonus = maxf(bonus, building.data.tool_bonus)
+	return c.work_speed(kind) * (1.0 + bonus)
+
+
 ## Avance le travail d'un pas, avec un son à chaque coup porté.
-func _strike(c: Colonist, sound: StringName) -> void:
+func _strike(c: Colonist, sound: StringName, speed: float) -> void:
 	var strokes := floori(c.work / HOURS_PER_STROKE)
-	c.work += _hours_per_tick
+	c.work += _hours_per_tick * speed
 	if floori(c.work / HOURS_PER_STROKE) > strokes:
 		sounded.emit(sound)
 
@@ -574,8 +802,9 @@ func _build(c: Colonist) -> void:
 	if building.target == null:  # terminé par un autre colon, ou annulé
 		c.clear_task()
 		return
-	_strike(c, &"hammer")
-	building.work_done += _hours_per_tick
+	var speed := _work_speed(c, Colonist.Work.BUILDING)
+	_strike(c, &"hammer", speed)
+	building.work_done += _hours_per_tick * speed
 	if building.work_done >= building.target.work_hours:
 		building.data = building.target
 		building.integrity = 100.0
@@ -592,8 +821,9 @@ func _mend(c: Colonist) -> void:
 		return
 	var building := c.building
 	var steps := floori(building.integrity / MEND_PER_WOOD)
-	_strike(c, &"hammer")
-	building.integrity = minf(building.integrity + MEND_PER_HOUR * _hours_per_tick, 100.0)
+	var speed := _work_speed(c, Colonist.Work.BUILDING)
+	_strike(c, &"hammer", speed)
+	building.integrity = minf(building.integrity + MEND_PER_HOUR * _hours_per_tick * speed, 100.0)
 	if floori(building.integrity / MEND_PER_WOOD) > steps:
 		stock[&"wood"] -= 1
 	if building.integrity >= 100.0 or stock[&"wood"] <= 0:
@@ -605,8 +835,9 @@ func _work_on_ship(c: Colonist) -> void:
 	if section.job == ShipSection.Job.NONE:  # terminé par un autre colon, ou annulé
 		c.clear_task()
 		return
-	_strike(c, &"hammer" if section.job == ShipSection.Job.REPAIR else &"mine")
-	section.work_done += _hours_per_tick
+	var speed := _work_speed(c, Colonist.Work.BUILDING)
+	_strike(c, &"hammer" if section.job == ShipSection.Job.REPAIR else &"mine", speed)
+	section.work_done += _hours_per_tick * speed
 	if section.progress() < 1.0:
 		return
 	if section.job == ShipSection.Job.REPAIR:
@@ -635,7 +866,7 @@ func _eat(c: Colonist) -> void:
 # --- Déplacements ---
 
 func _walk(c: Colonist) -> void:
-	var speed := WALK_SPEED * (STORM_WALK_FACTOR if is_storm() else 1.0)
+	var speed := WALK_SPEED * c.quirk.walk * (STORM_WALK_FACTOR if is_storm() else 1.0)
 	c.position = c.position.move_toward(c.path[0], speed / TICKS_PER_SECOND)
 	if c.position.is_equal_approx(c.path[0]):
 		c.path.pop_front()
@@ -682,6 +913,8 @@ func to_state() -> Dictionary:
 		storm_start = storm_start,
 		storm_end = storm_end,
 		alert = alert,
+		pod = pod.to_state() if pod else {},
+		next_pod_hour = next_pod_hour,
 		rng_state = _rng.state,
 		stock = stock.duplicate(),
 		features = features.duplicate(),
@@ -720,6 +953,13 @@ static func from_state(state: Dictionary) -> Colony:
 	colony.colonists.clear()
 	for colonist_state: Dictionary in state.colonists:
 		colony.colonists.append(Colonist.from_state(colonist_state, colony.buildings))
+	if state.has("next_pod_hour"):
+		colony.next_pod_hour = state.next_pod_hour
+		if state.pod:
+			colony.pod = RescuePod.from_state(state.pod)
+	else:  # sauvegarde d'avant les métiers et les capsules
+		colony.next_pod_hour = colony.elapsed_hours() + colony.planet.pod_gap_hours / 2.0
+		colony._give_characters()
 	return colony
 
 
@@ -764,6 +1004,25 @@ func _generate(map_seed: int) -> void:
 		colonist.satiety = _rng.randf_range(70.0, 90.0)
 		colonist.energy = _rng.randf_range(80.0, 100.0)
 		colonists.append(colonist)
+	_give_characters()
+
+
+## Répartit des métiers et des traits tous différents, tant qu'il y en a assez.
+func _give_characters() -> void:
+	var works := _shuffled(range(Colonist.WORK_NAMES.size()))
+	var quirks := _shuffled(range(Colonist.TRAITS.size()))
+	for i in colonists.size():
+		colonists[i].give_character(works[i % works.size()], Colonist.TRAITS[quirks[i % quirks.size()]])
+
+
+## [method Array.shuffle] n'utilise pas la graine de la partie.
+func _shuffled(values: Array) -> Array:
+	for i in range(values.size() - 1, 0, -1):
+		var j := _rng.randi_range(0, i)
+		var swapped: Variant = values[i]
+		values[i] = values[j]
+		values[j] = swapped
+	return values
 
 
 func _refresh_grid() -> void:

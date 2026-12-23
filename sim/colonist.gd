@@ -1,15 +1,32 @@
 class_name Colonist
 extends RefCounted
 
-enum Task { IDLE, GATHER, HAUL, BUILD, EAT, SLEEP, SHIP, MEND }
+enum Task { IDLE, GATHER, HAUL, BUILD, EAT, SLEEP, SHIP, MEND, RESCUE, HARVEST }
+enum Work { WOOD, MINING, BUILDING, FORAGING }
+enum Priority { NEVER, NORMAL, HIGH }
+
+const WORK_NAMES: Array[String] = ["Bois", "Mine", "Chantier", "Cueillette"]
+const TRAITS: Array[TraitData] = [
+	preload("res://data/traits/big_eater.tres"),
+	preload("res://data/traits/chilly.tres"),
+	preload("res://data/traits/tough.tres"),
+	preload("res://data/traits/swift.tres"),
+	preload("res://data/traits/night_owl.tres"),
+]
+## Vitesse de travail dans son métier.
+const SKILL_FACTOR := 1.6
 
 ## Champs simples copiés tels quels dans la sauvegarde.
 const SAVED_FIELDS: Array[StringName] = [&"name", &"alive", &"satiety", &"energy", &"health",
 	&"position", &"previous_position", &"task", &"target_cell", &"work", &"idle_ticks",
-	&"carried_kind", &"carried_amount", &"section", &"in_ship"]
+	&"carried_kind", &"carried_amount", &"section", &"in_ship", &"profession"]
 
 var name: String
 var alive := true
+var profession := Work.WOOD
+var quirk: TraitData = TRAITS[0]
+## Une [enum Priority] par [enum Work].
+var priorities: Array[int] = [Priority.NORMAL, Priority.NORMAL, Priority.NORMAL, Priority.NORMAL]
 var satiety := 80.0
 var energy := 90.0
 var health := 100.0
@@ -30,6 +47,18 @@ var work := 0.0
 var idle_ticks := 0
 var carried_kind: StringName = &""
 var carried_amount := 0
+
+
+## Fixe le métier et le trait ; le métier devient sa priorité.
+func give_character(p_profession: Work, p_quirk: TraitData) -> void:
+	profession = p_profession
+	quirk = p_quirk
+	priorities.fill(Priority.NORMAL)
+	priorities[profession] = Priority.HIGH
+
+
+func work_speed(kind: Work) -> float:
+	return quirk.work * (SKILL_FACTOR if kind == profession else 1.0)
 
 
 func cell() -> Vector2i:
@@ -58,9 +87,10 @@ func status() -> String:
 	if not alive:
 		return "Décès"
 	match task:
-		Task.GATHER: return "Récolte"
+		Task.GATHER, Task.HARVEST: return "Récolte"
 		Task.HAUL: return "Transporte"
 		Task.BUILD: return "Construit"
+		Task.RESCUE: return "Au secours"
 		Task.MEND: return "Répare"
 		Task.SHIP: return "Au vaisseau"
 		Task.EAT: return "Va manger"
@@ -74,7 +104,8 @@ func status() -> String:
 
 
 func to_state(building_index: int) -> Dictionary:
-	var state := {path = path.duplicate(), building = building_index}
+	var state := {path = path.duplicate(), building = building_index,
+		quirk = quirk.id, priorities = priorities.duplicate()}
 	for field in SAVED_FIELDS:
 		state[field] = get(field)
 	return state
@@ -86,6 +117,11 @@ static func from_state(state: Dictionary, buildings: Array[Building]) -> Colonis
 		if state.has(field):  # absent des sauvegardes plus anciennes
 			colonist.set(field, state[field])
 	colonist.path.assign(state.path)
+	if state.has("quirk"):
+		colonist.priorities.assign(state.priorities)
+		for candidate in TRAITS:
+			if candidate.id == state.quirk:
+				colonist.quirk = candidate
 	if state.building >= 0:
 		colonist.building = buildings[state.building]
 	return colonist

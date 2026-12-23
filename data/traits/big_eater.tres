@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="TraitData" format=3]
+
+[ext_resource type="Script" path="res://data/trait_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"big_eater"
+display_name = "Gros appétit"
+description = "Mange plus, mais travaille plus vite."
+hunger = 1.4
+work = 1.2
