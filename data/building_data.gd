@@ -24,6 +24,8 @@ extends Resource
 @export var tool_bonus := 0.0
 ## Rayon, en cases, dans lequel les dégâts de tempête sont réduits.
 @export var protection_radius := 0.0
+## Rayon, en cases, dans lequel il ne fait plus froid.
+@export var heat_radius := 0.0
 @export var color := Color.WHITE
 @export var upgrade_to: BuildingData
 

@@ -29,6 +29,7 @@ var _drag_start := Vector2i(-1, -1)
 @onready var pod_panel: FloatingPanel = $UI/PodPanel
 @onready var build_panel: FloatingPanel = $UI/BuildPanel
 @onready var panels: Array[FloatingPanel] = [ship_panel, team_panel, pod_panel, build_panel]
+@onready var travel: ColorRect = $UI/Travel
 @onready var menu: ColorRect = $UI/Menu
 @onready var sound: Node = $Sound
 
@@ -48,12 +49,17 @@ func _ready() -> void:
 	pod_panel.rescue_toggled.connect(_on_rescue_toggled)
 	ship_panel.ordered.connect(_on_ship_ordered)
 	menu.new_game_requested.connect(new_game)
+	menu.continue_requested.connect(_on_continued)
+	travel.landed.connect(_on_landed)
+	travel.stopped.connect(_on_travel_stopped)
+	travel.button_pressed.connect(sound.play.bind(&"click"))
 	menu.volume_changed.connect(sound.set_volume)
 	menu.closed.connect(_on_menu_closed)
 	var saved := SaveGame.read()
 	if saved:
 		_start(saved, "Partie reprise.")
-		menu.open(true, "Partie sauvegardée : %s" % hud.date_text(), sound.volumes)
+		menu.open(true, "En vol : choisissez une destination." if saved.finished
+				else "Partie sauvegardée : %s" % hud.date_text(), sound.volumes)
 	else:
 		_start(Colony.new(planet, randi()), "")
 		menu.open(false, "Survivez au crash. Bâtissez. Repartez.", sound.volumes)
@@ -62,6 +68,26 @@ func _ready() -> void:
 func new_game() -> void:
 	_start(Colony.new(planet, randi()), "Le vaisseau s'est écrasé. Tout le monde est vivant.")
 	save_game()
+
+
+## Une partie quittée en plein vol reprend au choix de la destination.
+func _on_continued() -> void:
+	if colony.finished:
+		world.start_launch()
+		travel.open(colony)
+
+
+func _on_landed(destination: PlanetData, cargo: Dictionary[StringName, int]) -> void:
+	_start(colony.travel_to(destination, cargo, randi()),
+			"Atterrissage brutal sur %s. Seule la coque a tenu." % destination.display_name)
+	sound.play(&"pod")
+	save_game()
+
+
+func _on_travel_stopped() -> void:
+	SaveGame.erase()
+	sound.play(&"victory")
+	hud.show_end()
 
 
 func open_menu() -> void:
@@ -78,8 +104,11 @@ func _on_menu_closed() -> void:
 
 func save_game() -> void:
 	_since_save = 0.0
-	if colony.finished:
-		return
+	if not colony.finished:
+		_write_save()
+
+
+func _write_save() -> void:
 	var error := SaveGame.write(colony)
 	if error != OK:
 		hud.add_log("Sauvegarde impossible (%s)." % error_string(error))
@@ -94,11 +123,14 @@ func _notification(what: int) -> void:
 
 
 func _on_ended(ending: StringName) -> void:
-	SaveGame.erase()
 	_close_panels()
 	if ending == &"departure":
+		_write_save()  # fermer le jeu en vol ne doit rien perdre
 		world.start_launch()
 		await get_tree().create_timer(LAUNCH_SECONDS).timeout
+		travel.open(colony)
+		return
+	SaveGame.erase()
 	sound.play(&"defeat" if ending == &"lost" else &"victory")
 	hud.show_end()
 
@@ -217,7 +249,7 @@ func _update_preview() -> void:
 		Tool.BUILD:
 			world.preview = Rect2i(cell, build_data.size)
 			world.preview_ok = colony.can_afford(build_data) and colony.is_area_free(build_data, cell)
-			world.preview_radius = build_data.protection_radius
+			world.preview_radius = maxf(build_data.protection_radius, build_data.heat_radius)
 		Tool.UPGRADE:
 			var building := colony.building_at(cell)
 			world.preview = Rect2i(building.cell, building.size) if building else Rect2i(cell, Vector2i.ONE)

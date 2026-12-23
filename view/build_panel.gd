@@ -6,6 +6,7 @@ signal building_chosen(data: BuildingData)
 const CHOICES: Array[BuildingData] = [
 	preload("res://data/buildings/shelter.tres"),
 	preload("res://data/buildings/field.tres"),
+	preload("res://data/buildings/brazier.tres"),
 	preload("res://data/buildings/workshop.tres"),
 	preload("res://data/buildings/lightning_rod.tres"),
 ]

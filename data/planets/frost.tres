@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="PlanetData" format=3]
+
+[ext_resource type="Script" path="res://data/planet_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+display_name = "Givre"
+description = "Le froid blesse même en plein jour, la nourriture est rare, mais le métal abonde. Prévoyez des braseros."
+departure_food_each = 10
+trees = 60
+trees_per_day = 3
+rocks = 40
+bushes = 9
+bush_regrow_hours = 50.0
+crop_growth = 0.5
+cold_per_hour = 4.0
+day_cold_per_hour = 1.0
+shelter_heal_per_hour = 2.0
+first_storm_hour = 44.0
+storm_gap_hours = 58.0
+storm_harm_per_hour = 2.5
+snowy = true
+ground_color = Color(0.56, 0.64, 0.69, 1)
+night_color = Color(0.03, 0.08, 0.24, 1)

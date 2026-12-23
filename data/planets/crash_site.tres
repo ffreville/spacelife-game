@@ -4,4 +4,5 @@
 
 [resource]
 script = ExtResource("1")
-display_name = "Site du crash"
+display_name = "Verdane"
+description = "Forêts, buissons et nuits froides. Une terre qui ressemble à la première."

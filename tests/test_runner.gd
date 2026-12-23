@@ -7,6 +7,8 @@ const FIELD := preload("res://data/buildings/field.tres")
 const WORKSHOP := preload("res://data/buildings/workshop.tres")
 const ROD := preload("res://data/buildings/lightning_rod.tres")
 const TEST_SAVE := "user://test_colony.save"
+const BRAZIER := preload("res://data/buildings/brazier.tres")
+const FROST := preload("res://data/planets/frost.tres")
 const SEEDS := [1, 2, 3, 42, 1234]
 
 var passed := 0
@@ -21,7 +23,8 @@ func _initialize() -> void:
 			"test_hull_is_refuge_and_storm_grounds_ship", "test_characters", "test_priorities", "test_pod_rescue",
 			"test_pod_expires", "test_trees_grow_back", "test_field", "test_workshop",
 			"test_lightning_rod", "test_old_state_loads", "test_passive_colony_dies",
-			"test_departure", "test_settlement"]:
+			"test_travel", "test_cold_days",
+			"test_departure", "test_settlement", "test_frost"]:
 		if call(t) != true:
 			failed += 1
 			push_error("FAIL %s: did not finish" % t)
@@ -385,7 +388,8 @@ func pod_colony(map_seed: int) -> Colony:
 ## Les sauvegardes d'avant le vaisseau et les tempêtes restent lisibles.
 func test_old_state_loads() -> bool:
 	var state := Colony.new(PLANET, 1).to_state()
-	for key: String in ["ship", "storm_start", "storm_end", "alert", "rng_state", "pod", "next_pod_hour"]:
+	for key: String in ["ship", "storm_start", "storm_end", "alert", "rng_state", "pod", "next_pod_hour",
+			"journey", "past_days", "ending"]:
 		state.erase(key)
 	for colonist: Dictionary in state.colonists:
 		colonist.erase(&"section")
@@ -397,6 +401,74 @@ func test_old_state_loads() -> bool:
 	check(colony.ship.size() == 3 and colony.repaired_count() == 0, "default ship")
 	run_hours(colony, 5)
 	return true
+
+
+func test_travel() -> bool:
+	var colony := Colony.new(PLANET, 1)
+	for section in colony.ship:
+		section.condition = ShipSection.Condition.REPAIRED
+	colony.stock = {&"wood": 80, &"metal": 4, &"food": 50}
+	run_hours(colony, 30)
+	colony.colonists[2].alive = false
+	var food := colony.stock[&"food"]
+	check(colony.launch(), "launched")
+	check(colony.stock[&"food"] == food - 14, "voyage eats food")
+	check(SaveGame.write(colony, TEST_SAVE) == OK, "saved in flight")
+	colony = SaveGame.read(TEST_SAVE)
+	SaveGame.erase(TEST_SAVE)
+	check(colony.finished and colony.ending == &"departure", "still in flight once reloaded")
+	var cargo := Colony.default_cargo(colony.stock)
+	check(cargo[&"wood"] + cargo[&"metal"] + cargo[&"food"] == Colony.HOLD_CAPACITY, "hold is full")
+	check(cargo[&"food"] >= 30 and cargo[&"metal"] == 4, "cargo makes sense: %s" % cargo)
+	var next := colony.travel_to(FROST, cargo, 7)
+	check(next.alive_count() == 2 and next.colonists.size() == 2, "only the living travel")
+	check(next.colonists[0].quirk == colony.colonists[0].quirk, "same people")
+	check(next.stock == cargo and next.journey == 2 and next.past_days == 2, "cargo and journey kept")
+	check(next.repaired_count() == 1 and next.missing_refuges() == 0, "hull survived the landing")
+	run_hours(next, 5)
+	var copy := Colony.from_state(next.to_state())
+	run_hours(next, 60)
+	run_hours(copy, 60)
+	check(copy.to_state() == next.to_state(), "same future on Givre")
+	return true
+
+
+func test_cold_days() -> bool:
+	var health: Array[float] = []
+	for heated: bool in [false, true]:
+		var colony := Colony.new(FROST, 1)
+		var field := add_building(colony, FIELD)
+		if heated:
+			add_building(colony, BRAZIER).cell = field.cell + Vector2i(1, 2)
+		var c := colony.colonists[0]
+		c.position = field.cell
+		run_hours(colony, 8)
+		health.append(c.health)
+		check(absf(field.growth - (8.0 if heated else 4.0)) < 0.2,
+				"heat helps crops: %s" % field.growth)
+	check(health[0] < 98.0 and health[1] > 99.0, "cold hurts by day, not near heat: %s" % [health])
+	var colony := Colony.new(FROST, 1)
+	colony.ship[0].condition = ShipSection.Condition.REPAIRED
+	colony.colonists[0].health = 40.0
+	run_hours(colony, 3)
+	check(colony.colonists[0].in_ship and colony.colonists[0].health > 40.0, "goes in to warm up")
+	return true
+
+
+## Deuxième étape : l'équipage de Verdane arrive sur Givre avec un chargement ordinaire.
+func test_frost() -> bool:
+	for map_seed: int in SEEDS:
+		var passive := arrival(map_seed)
+		run_hours(passive, 24 * 20)
+		check(passive.ending == &"lost", "passive loses on Givre, seed %d" % map_seed)
+		for goal: StringName in [&"departure", &"settled"]:
+			play(arrival(map_seed), "Givre, %s, graine %d" % [goal, map_seed], goal, true)
+	return true
+
+
+func arrival(map_seed: int) -> Colony:
+	var colony := Colony.new(PLANET, map_seed)
+	return colony.travel_to(FROST, {&"food": 30, &"wood": 20, &"metal": 10}, map_seed)
 
 
 func test_passive_colony_dies() -> bool:
@@ -419,39 +491,51 @@ func test_settlement() -> bool:
 	return true
 
 
-## Joueur simple : il récolte, loge tout le monde, s'abrite des tempêtes et vise [param goal].
 func play_through(label: String, goal: StringName, rescue: bool) -> void:
 	for map_seed: int in SEEDS:
-		var colony := Colony.new(PLANET, map_seed)
-		mark_nearest(colony, Colony.Feature.BUSH, 14)
-		mark_nearest(colony, Colony.Feature.TREE, 40)
-		mark_nearest(colony, Colony.Feature.ROCK, 24)
-		while not colony.finished and colony.day() < 40:
-			run_hours(colony, 1)
-			colony.alert = colony.is_storm()
-			if colony.stock[&"wood"] < 25:
-				mark_nearest(colony, Colony.Feature.TREE, 10)
-			if rescue and colony.pod and not colony.pod.rescue_ordered:
-				colony.toggle_rescue()
-			var idle := colony.buildings.all(func(b: Building) -> bool: return b.target == null)
-			if idle and colony.missing_refuges() > 0:
-				colony.place(SHELTER, find_site(colony))
-			for building in colony.buildings:
-				if goal == &"settled" or colony.house_beds() == 0:
-					colony.upgrade(building)
-			if goal == &"settled":
-				for i in colony.ship.size():
+		play(Colony.new(PLANET, map_seed),
+				"%s%s, graine %d" % [label, " avec sauvetages" if rescue else "", map_seed], goal, rescue)
+
+
+## Joueur simple : il récolte, loge tout le monde, s'abrite des tempêtes et vise [param goal].
+func play(colony: Colony, name: String, goal: StringName, rescue: bool) -> void:
+	var frozen := colony.planet.day_cold_per_hour > 0.0
+	mark_nearest(colony, Colony.Feature.BUSH, 14)
+	mark_nearest(colony, Colony.Feature.TREE, 40)
+	mark_nearest(colony, Colony.Feature.ROCK, 24)
+	while not colony.finished and colony.day() < 40:
+		run_hours(colony, 1)
+		colony.alert = colony.is_storm()
+		if colony.stock[&"wood"] < 25:
+			mark_nearest(colony, Colony.Feature.TREE, 10)
+		if rescue and colony.pod and not colony.pod.rescue_ordered:
+			colony.toggle_rescue()
+		var idle := colony.buildings.all(func(b: Building) -> bool: return b.target == null)
+		if idle and (colony.missing_beds() if frozen else colony.missing_refuges()) > 0:
+			colony.place(SHELTER, find_site(colony))
+		if frozen and idle:
+			for data: BuildingData in [BRAZIER, FIELD]:
+				var count := colony.buildings.filter(func(b: Building) -> bool:
+					return data in [b.data, b.target]).size()
+				if count < 2:
+					colony.place(data, find_site(colony, data))
+		for building in colony.buildings:
+			if goal == &"settled" or colony.house_beds() == 0:
+				colony.upgrade(building)
+		if goal == &"settled":
+			for i in colony.ship.size():
+				# Sur Givre, la coque est le seul refuge tant que tout le monde n'a pas de lit.
+				if not frozen or colony.missing_beds() == 0:
 					colony.salvage(i)
-				if idle and colony.house_beds() > 0:
-					for data: BuildingData in [WORKSHOP, FIELD, ROD]:
-						var count := colony.buildings.filter(func(b: Building) -> bool:
-							return data in [b.data, b.target]).size()
-						if count < (3 if data == FIELD else 1):
-							colony.place(data, find_site(colony, data))
-			elif colony.house_beds() > 0:
-				for i in colony.ship.size():
-					colony.repair(i)
-				colony.launch()
-		var name := "%s%s, graine %d" % [label, " avec sauvetages" if rescue else "", map_seed]
-		print("  %s : fin jour %d, %d en vie, stock %s" % [name, colony.day(), colony.alive_count(), colony.stock])
-		check(colony.ending == goal and colony.alive_count() == colony.colonists.size(), name)
+			if idle and colony.house_beds() > 0:
+				for data: BuildingData in [WORKSHOP, FIELD, ROD]:
+					var count := colony.buildings.filter(func(b: Building) -> bool:
+						return data in [b.data, b.target]).size()
+					if count < (3 if data == FIELD else 1):
+						colony.place(data, find_site(colony, data))
+		elif colony.house_beds() > 0 or frozen:
+			for i in colony.ship.size():
+				colony.repair(i)
+			colony.launch()
+	print("  %s : fin jour %d, %d en vie, stock %s" % [name, colony.day(), colony.alive_count(), colony.stock])
+	check(colony.ending == goal and colony.alive_count() == colony.colonists.size(), name)

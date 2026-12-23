@@ -16,6 +16,7 @@ const BUILDINGS: Array[BuildingData] = [
 	preload("res://data/buildings/field.tres"),
 	preload("res://data/buildings/workshop.tres"),
 	preload("res://data/buildings/lightning_rod.tres"),
+	preload("res://data/buildings/brazier.tres"),
 ]
 
 const SHIP: Array[ShipSectionData] = [
@@ -23,6 +24,19 @@ const SHIP: Array[ShipSectionData] = [
 	preload("res://data/ship/power.tres"),
 	preload("res://data/ship/engine.tres"),
 ]
+const PLANETS: Array[PlanetData] = [
+	preload("res://data/planets/crash_site.tres"),
+	preload("res://data/planets/frost.tres"),
+]
+## Unités de bois, métal et nourriture que la soute peut emporter, en tout.
+const HOLD_CAPACITY := 60
+## Chargement proposé, dans l'ordre d'importance, avant de compléter avec ce qui reste.
+const CARGO_SHARES: Dictionary[StringName, int] = {&"food": 30, &"wood": 20, &"metal": 10}
+## Distance à l'épave, en cases, chauffée de jour par l'énergie réparée.
+const CAMP_HEAT_RADIUS := 7.0
+## Là où il fait froid le jour, un colon affaibli va se réchauffer puis repart.
+const CHILLED_HEALTH := 45.0
+const WARMED_HEALTH := 75.0
 ## Au plus deux colons au vaisseau (ou la moitié), pour que la récolte continue.
 const MIN_SHIP_CREW := 2
 
@@ -89,6 +103,9 @@ var alert := false
 ## Capsule de survie en attente, ou null.
 var pod: RescuePod
 var next_pod_hour := 0.0
+## Combientième planète de cette partie, et jours passés sur les précédentes.
+var journey := 1
+var past_days := 0
 var finished := false
 var ending: StringName = &""
 
@@ -110,6 +127,47 @@ func _init(p_planet: PlanetData, map_seed: int) -> void:
 	_generate(map_seed)
 	_schedule_storm(planet.first_storm_hour * _rng.randf_range(0.9, 1.1))
 	next_pod_hour = planet.first_pod_hour * _rng.randf_range(0.9, 1.1)
+
+
+# --- Voyage ---
+
+## Chargement par défaut : les parts prévues, puis le reste de la soute.
+static func default_cargo(available: Dictionary[StringName, int]) -> Dictionary[StringName, int]:
+	var cargo: Dictionary[StringName, int] = {}
+	var room := HOLD_CAPACITY
+	for kind in CARGO_SHARES:
+		cargo[kind] = mini(available[kind], CARGO_SHARES[kind])
+		room -= cargo[kind]
+	for kind in CARGO_SHARES:
+		var extra := mini(available[kind] - cargo[kind], room)
+		cargo[kind] += extra
+		room -= extra
+	return cargo
+
+
+## Nouvelle colonie sur [param destination] avec l'équipage de celle-ci, qui vient de décoller.
+## L'atterrissage abîme tout sauf la coque.
+func travel_to(destination: PlanetData, cargo: Dictionary[StringName, int], map_seed: int) -> Colony:
+	var next := Colony.new(destination, map_seed)
+	next.journey = journey + 1
+	next.past_days = past_days + day()
+	next.stock.assign(cargo)
+	next.ship[0].condition = ShipSection.Condition.REPAIRED
+	next.colonists.clear()
+	var spots := next._wreck_surroundings()
+	for c in colonists:
+		if not c.alive:
+			continue
+		c.clear_task()
+		c.carried_kind = &""
+		c.carried_amount = 0
+		c.position = spots[(next.colonists.size() * 5) % spots.size()]
+		c.previous_position = c.position
+		c.satiety = 80.0
+		c.energy = 90.0
+		c.health = maxf(c.health, 80.0)
+		next.colonists.append(c)
+	return next
 
 
 # --- Temps ---
@@ -187,8 +245,11 @@ func storm_strength() -> float:
 
 ## Nombre de colons qui resteraient dehors si tout le monde devait s'abriter.
 func missing_refuges() -> int:
-	if _is_repaired(&"hull"):
-		return 0
+	return 0 if _is_repaired(&"hull") else missing_beds()
+
+
+## Nombre de colons sans lit dans un bâtiment.
+func missing_beds() -> int:
 	var beds := 0
 	for building in buildings:
 		if building.data:
@@ -235,7 +296,9 @@ func _update_storm() -> void:
 func _update_fields() -> void:
 	for building in buildings:
 		if building.is_field():
-			var rate := -STORM_CROP_LOSS * _storm_exposure(building) if is_storm() else 1.0
+			var rate := 1.0 if _is_warm(building.center()) else planet.crop_growth
+			if is_storm():
+				rate = -STORM_CROP_LOSS * _storm_exposure(building)
 			building.growth = clampf(building.growth + rate * _hours_per_tick, 0.0, building.data.grow_hours)
 
 
@@ -464,6 +527,27 @@ func is_camp_heated() -> bool:
 	return _is_repaired(&"power")
 
 
+func _is_warm(point: Vector2) -> bool:
+	if is_camp_heated() and point.distance_to(Vector2(wreck_cell) + Vector2(WRECK_SIZE) / 2.0) < CAMP_HEAT_RADIUS:
+		return true
+	return buildings.any(func(b: Building) -> bool:
+		return b.data and b.data.heat_radius > 0.0 and b.center().distance_to(point) < b.data.heat_radius)
+
+
+## Santé que le froid fait perdre à ce colon, par heure.
+func cold_on(c: Colonist) -> float:
+	if c.is_sheltered():
+		return 0.0
+	var cold := planet.day_cold_per_hour
+	if is_night() and c.is_sleeping() and not is_camp_heated():
+		cold = maxf(cold, planet.cold_per_hour)
+	return cold * c.quirk.exposure if cold > 0.0 and not _is_warm(c.position) else 0.0
+
+
+func _is_chilled(c: Colonist, threshold: float) -> bool:
+	return planet.day_cold_per_hour > 0.0 and c.satiety > 20.0 and c.health < threshold
+
+
 func _is_repaired(id: StringName) -> bool:
 	return ship.any(func(s: ShipSection) -> bool:
 		return s.data.id == id and s.condition == ShipSection.Condition.REPAIRED)
@@ -573,11 +657,14 @@ func _update_needs(c: Colonist) -> void:
 		if c.building:
 			rate = c.building.data.sleep_per_hour
 			health_rate += c.building.data.heal_per_hour
-		elif is_night() and not c.in_ship and not is_camp_heated():
-			health_rate = -planet.cold_per_hour * c.quirk.exposure
 		c.energy = minf(c.energy + rate * _hours_per_tick, 100.0)
 	else:
 		c.energy = maxf(c.energy - FATIGUE_PER_HOUR * c.quirk.fatigue * _hours_per_tick, 0.0)
+	if c.is_sheltered() and c.satiety > 20.0:
+		health_rate += planet.shelter_heal_per_hour
+	var cold := cold_on(c)
+	if cold > 0.0:
+		health_rate = -cold
 	if is_storm() and not c.is_sheltered():
 		health_rate = minf(health_rate, 0.0) - planet.storm_harm_per_hour * c.quirk.exposure
 	if c.satiety <= 0.0:
@@ -597,6 +684,8 @@ func _check_urgent_needs(c: Colonist) -> void:
 	if stock[&"food"] > 0 and c.satiety < (10.0 if sleeping else HUNGRY):
 		_go(c, Colonist.Task.EAT, _wreck_surroundings())
 	elif alert and not (sleeping and (c.building or c.in_ship)) and _go_to_refuge(c):
+		return
+	elif not sleeping and _is_chilled(c, CHILLED_HEALTH) and _go_to_refuge(c):
 		return
 	elif not sleeping and (c.energy < 20.0 or (is_night() and c.energy < 70.0)):
 		_go_to_sleep(c)
@@ -732,7 +821,8 @@ func _perform(c: Colonist) -> void:
 		Colonist.Task.HARVEST: _harvest(c)
 		Colonist.Task.EAT: _eat(c)
 		Colonist.Task.SLEEP:
-			if not is_night() and c.energy >= 80.0 and not (alert and c.is_sheltered()):
+			if not is_night() and c.energy >= 80.0 \
+					and not (c.is_sheltered() and (alert or _is_chilled(c, WARMED_HEALTH))):
 				c.clear_task()
 
 
@@ -910,6 +1000,9 @@ func to_state() -> Dictionary:
 	return {
 		planet = planet.resource_path,
 		ticks = ticks,
+		journey = journey,
+		past_days = past_days,
+		ending = ending,
 		storm_start = storm_start,
 		storm_end = storm_end,
 		alert = alert,
@@ -931,6 +1024,10 @@ static func from_state(state: Dictionary) -> Colony:
 	var colony := Colony.new(load(state.planet), 0)
 	colony.ticks = state.ticks
 	colony._was_night = colony.is_night()
+	colony.journey = state.get("journey", 1)
+	colony.past_days = state.get("past_days", 0)
+	colony.ending = state.get("ending", &"")
+	colony.finished = colony.ending != &""
 	if state.has("storm_start"):
 		colony.storm_start = state.storm_start
 		colony.storm_end = state.storm_end

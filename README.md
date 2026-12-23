@@ -9,6 +9,10 @@ Jeu de gestion de colonie en 2D : survivre au crash, bâtir, puis repartir. Godo
 Deux fins possibles : réparer les trois parties du vaisseau et décoller, ou le démonter
 entièrement et fonder une colonie (une maison pour tous et assez de nourriture en réserve).
 
+Après un décollage, on peut s'arrêter là ou continuer sur une autre planète avec son équipage
+et une soute de 60 unités. Chaque planète (`data/planets/`) a ses règles : sur Givre, le froid
+blesse même le jour, sauf près d'un brasero.
+
 Des tempêtes, annoncées 8 h à l'avance, blessent les colons restés dehors, usent les
 bâtiments (réparés ensuite contre du bois) et empêchent de décoller.
 

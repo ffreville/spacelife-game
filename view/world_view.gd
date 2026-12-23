@@ -22,6 +22,7 @@ var _glow := _make_glow()
 var _smoke: CPUParticles2D
 var _fireflies: CPUParticles2D
 var _rain: CPUParticles2D
+var _snow: CPUParticles2D
 var _flash := 0.0
 var _next_flash := 3.0
 var _launch_msec := -1
@@ -37,6 +38,7 @@ func _ready() -> void:
 	_add_smoke()
 	_add_fireflies()
 	_add_rain()
+	_add_snow()
 
 
 func _process(delta: float) -> void:
@@ -59,6 +61,8 @@ func setup(new_colony: Colony) -> void:
 	_smoke.position = (Vector2(colony.wreck_cell) + Vector2(2.6, 0.7)) * CELL
 	_rain.position = Vector2(colony.planet.map_size.x * CELL / 2.0 + 90, -20)
 	_rain.emission_rect_extents = Vector2(colony.planet.map_size.x * CELL / 2.0 + 110, 10)
+	_snow.position = _rain.position
+	_snow.emission_rect_extents = _rain.emission_rect_extents
 	var half_map := Vector2(colony.planet.map_size * CELL) / 2.0
 	_fireflies.position = half_map
 	_fireflies.emission_rect_extents = half_map - Vector2.ONE * CELL
@@ -69,8 +73,10 @@ func setup(new_colony: Colony) -> void:
 
 func refresh(blend: float) -> void:
 	_blend = blend
-	_fireflies.emitting = darkness() > 0.6 and not colony.is_storm()
-	_rain.emitting = colony.is_storm()
+	_fireflies.emitting = darkness() > 0.6 and not colony.is_storm() and not colony.planet.snowy
+	_rain.emitting = colony.is_storm() and not colony.planet.snowy
+	_snow.visible = colony.planet.snowy
+	_snow.speed_scale = 1.0 + colony.storm_strength() * 3.0
 	_smoke.emitting = colony.ship[2].condition == ShipSection.Condition.DAMAGED
 	queue_redraw()
 
@@ -143,11 +149,17 @@ func _draw_feature(cell: Vector2i, feature: Colony.Feature) -> void:
 				sway += Vector2(sin(Time.get_ticks_msec() / 160.0 + cell.x) * 1.5 - 3.0, 0) * colony.storm_strength()
 			draw_circle(center + sway + Vector2(0, -3), 12, Color("2f6b45"))
 			draw_circle(center + sway * 1.5 + Vector2(-3, -6), 6, Color("3f8557"))
+			if colony.planet.snowy:
+				draw_circle(center + sway * 1.5 + Vector2(-1, -9), 7.5, Color("eef4f8"))
+				draw_circle(center + sway + Vector2(6, -1), 3.5, Color("eef4f8"))
 		Colony.Feature.ROCK:
 			draw_colored_polygon(PackedVector2Array([center + Vector2(-13, 10), center + Vector2(-9, -6),
 				center + Vector2(1, -12), center + Vector2(12, -3), center + Vector2(13, 10)]), Color("7d8597"))
 			draw_circle(center + Vector2(-2, 1), 3, Color("d9a05b"))
 			draw_circle(center + Vector2(6, 5), 2, Color("d9a05b"))
+			if colony.planet.snowy:
+				draw_colored_polygon(PackedVector2Array([center + Vector2(-9, -6), center + Vector2(1, -12),
+					center + Vector2(12, -3), center + Vector2(2, -6)]), Color("eef4f8"))
 		Colony.Feature.BUSH:
 			draw_circle(center + Vector2(0, 2), 10, Color("5f8f3a"))
 			if not colony.regrowing.has(cell):
@@ -267,6 +279,7 @@ func _draw_building(building: Building) -> void:
 			&"field": _draw_field(building)
 			&"workshop": _draw_workshop(area, building.data.color)
 			&"lightning_rod": _draw_rod(area)
+			&"brazier": _draw_brazier(area)
 			_: _draw_house(area, building.data)
 	if building.data and building.integrity < 100.0:
 		var wear := Rect2(area.position + Vector2(4, -4), Vector2(area.size.x - 8, 5))
@@ -327,6 +340,18 @@ func _draw_rod(area: Rect2) -> void:
 	draw_circle(foot - Vector2(0, 39), 4, Color("ffe08a"))
 
 
+func _draw_brazier(area: Rect2) -> void:
+	var foot := area.position + Vector2(area.size.x / 2, area.size.y)
+	for side: float in [-7.0, 7.0]:
+		draw_line(foot + Vector2(side, 0), foot + Vector2(-side * 0.4, -12), Color("3a3f49"), 2.5)
+	draw_rect(Rect2(foot + Vector2(-10, -15), Vector2(20, 6)), Color("4a4f59"))
+	var flicker := sin(Time.get_ticks_msec() / 110.0 + area.position.x) * 2.0
+	draw_colored_polygon(PackedVector2Array([foot + Vector2(-8, -15), foot + Vector2(flicker, -31),
+		foot + Vector2(8, -15)]), Color("ff8a3c"))
+	draw_colored_polygon(PackedVector2Array([foot + Vector2(-4, -15), foot + Vector2(flicker * 0.5, -24),
+		foot + Vector2(4, -15)]), Color("ffe08a"))
+
+
 func _draw_radius(cell: Vector2, radius: float) -> void:
 	draw_arc((cell + Vector2.ONE / 2.0) * CELL, radius * CELL, 0, TAU, 64, Color("ffe08a"), 2.0)
 
@@ -376,6 +401,9 @@ func _draw_night() -> void:
 			if _launch_msec < 0:
 				_draw_glow(wreck_center, 260, Color(1.0, 0.75, 0.45, 0.5 * dark))
 	for building in colony.buildings:
+		if building.data and building.data.heat_radius > 0.0:
+			_draw_glow((building.center() + Vector2.ONE / 2.0) * CELL, building.data.heat_radius * CELL * 0.8,
+					Color(1.0, 0.6, 0.25, 0.55 * dark * pulse))
 		if building.data and building.data.beds > 0:
 			var center := Vector2(building.cell * CELL) + Vector2(building.size * CELL) / 2.0
 			var strength := 0.6 if building.data.upgrade_to == null else 0.35
@@ -468,3 +496,23 @@ func _add_rain() -> void:
 	_rain.angle_min = -rad_to_deg(Vector2(-0.3, 1).angle())
 	_rain.angle_max = _rain.angle_min
 	add_child(_rain)
+
+
+## Neige légère en permanence, bien plus rapide pendant une tempête.
+func _add_snow() -> void:
+	_snow = CPUParticles2D.new()
+	_snow.texture = _glow
+	_snow.amount = 220
+	_snow.lifetime = 14.0
+	_snow.preprocess = 14.0
+	_snow.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+	_snow.direction = Vector2(-0.3, 1)
+	_snow.spread = 14.0
+	_snow.gravity = Vector2.ZERO
+	_snow.initial_velocity_min = 42.0
+	_snow.initial_velocity_max = 70.0
+	_snow.scale_amount_min = 0.05
+	_snow.scale_amount_max = 0.09
+	_snow.color = Color(1, 1, 1, 0.9)
+	_snow.visible = false
+	add_child(_snow)

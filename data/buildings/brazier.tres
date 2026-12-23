@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="BuildingData" format=3]
+
+[ext_resource type="Script" path="res://data/building_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"brazier"
+display_name = "Brasero"
+description = "Chasse le froid à 6 cases à la ronde, pour les colons comme pour les cultures."
+size = Vector2i(1, 1)
+wood_cost = 6
+metal_cost = 4
+work_hours = 2.0
+beds = 0
+storm_wear_per_hour = 3.0
+heat_radius = 6.0

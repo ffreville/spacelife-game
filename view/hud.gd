@@ -87,7 +87,7 @@ func show_speed(index: int) -> void:
 func refresh(hovered: Vector2i) -> void:
 	_stock_label.text = "Bois  %d      Métal  %d      Nourriture  %d" % [
 		_colony.stock[&"wood"], _colony.stock[&"metal"], _colony.stock[&"food"]]
-	_time_label.text = date_text()
+	_time_label.text = "%s    %s" % [_colony.planet.display_name, date_text()]
 	_goal_label.text = _goal_text()
 	_storm_label.text = _storm_text()
 	_storm_label.modulate = Color("ff8a6b") if _colony.is_storm() else Color("ffd166")
@@ -130,6 +130,8 @@ func _first_steps() -> String:
 	if not _colony.buildings.is_empty() or _colony.is_ship_gone():
 		return ""
 	var wood: int = _colony.stock[&"wood"]
+	if _colony.planet.day_cold_per_hour > 0.0:
+		return "Premiers pas : la coque vous abrite la nuit. De jour, posez un brasero (B) là où l'équipe récolte."
 	if wood >= 10:
 		return "Premiers pas : construisez un abri avant la nuit. Appuyez sur B, puis choisissez sa place."
 	if _colony.marked.is_empty():
@@ -148,6 +150,8 @@ func _goal_text() -> String:
 		return "Le vaisseau est prêt : décollez depuis le panneau Épave, avec %d nourriture à bord." % _colony.departure_food()
 	var text := "Réparer le vaisseau pour repartir (%d / %d), ou le démonter et rester." % [
 		_colony.repaired_count(), _colony.ship.size()]
+	if _colony.planet.day_cold_per_hour > 0.0:
+		return text + "\nLe froid blesse même le jour : un brasero (B) protège ceux qui travaillent autour."
 	return text if _colony.is_camp_heated() else text + "\nLes nuits dehors sont glaciales !"
 
 
@@ -182,17 +186,19 @@ func _describe(cell: Vector2i) -> String:
 
 func show_end() -> void:
 	var alive := _colony.alive_count()
+	var days := _colony.past_days + _colony.day()
+	var stage := "" if _colony.journey == 1 else " Planètes visitées : %d, jours en tout : %d." % [_colony.journey, days]
 	var people := "%d survivant%s" % [alive, "s" if alive > 1 else ""]
 	match _colony.ending:
 		&"departure":
 			_end_title.text = "Décollage réussi !"
-			_end_text.text = "%s en route vers les étoiles, au jour %d." % [people, _colony.day()]
+			_end_text.text = "%s en route vers les étoiles, au jour %d.%s" % [people, _colony.day(), stage]
 		&"settled":
 			_end_title.text = "Une colonie est née !"
-			_end_text.text = "%s, chez soi sur cette planète, au jour %d." % [people, _colony.day()]
+			_end_text.text = "%s, chez soi sur %s, au jour %d.%s" % [people, _colony.planet.display_name, _colony.day(), stage]
 		_:
 			_end_title.text = "Colonie perdue"
-			_end_text.text = "Plus personne n'est en vie au jour %d." % _colony.day()
+			_end_text.text = "Plus personne n'est en vie sur %s, au jour %d.%s" % [_colony.planet.display_name, _colony.day(), stage]
 	_end_screen.show()
 
 
