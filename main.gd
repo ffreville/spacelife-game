@@ -6,6 +6,8 @@ enum Tool { SELECT, GATHER, SHELTER, UPGRADE, CANCEL }
 const SHELTER := preload("res://data/buildings/shelter.tres")
 const SPEEDS: Array[float] = [0.0, 1.0, 2.0, 4.0]
 const MAX_TICKS_PER_FRAME := 20
+## Durée du décollage avant l'écran de fin.
+const LAUNCH_SECONDS := 4.0
 const AUTOSAVE_SECONDS := 20.0
 
 @export var planet: PlanetData
@@ -21,6 +23,7 @@ var _drag_start := Vector2i(-1, -1)
 
 @onready var world: Node2D = $WorldView
 @onready var hud: Control = $UI/Hud
+@onready var ship_panel: PanelContainer = $UI/ShipPanel
 @onready var menu: ColorRect = $UI/Menu
 @onready var sound: Node = $Sound
 
@@ -31,6 +34,8 @@ func _ready() -> void:
 	hud.restart_requested.connect(new_game)
 	hud.menu_requested.connect(open_menu)
 	hud.button_pressed.connect(sound.play.bind(&"click"))
+	hud.ship_requested.connect(ship_panel.toggle)
+	ship_panel.ordered.connect(_on_ship_ordered)
 	menu.new_game_requested.connect(new_game)
 	menu.volume_changed.connect(sound.set_volume)
 	menu.closed.connect(_on_menu_closed)
@@ -77,9 +82,24 @@ func _notification(what: int) -> void:
 		save_game()
 
 
-func _on_ended(victory: bool) -> void:
+func _on_ended(ending: StringName) -> void:
 	SaveGame.erase()
-	sound.play(&"victory" if victory else &"defeat")
+	ship_panel.hide()
+	if ending == &"departure":
+		world.start_launch()
+		await get_tree().create_timer(LAUNCH_SECONDS).timeout
+	sound.play(&"defeat" if ending == &"lost" else &"victory")
+	hud.show_end()
+
+
+func _on_ship_ordered(kind: StringName, index: int) -> void:
+	match kind:
+		&"repair": colony.repair(index)
+		&"salvage": colony.salvage(index)
+		&"cancel": colony.cancel_ship_job(index)
+		&"launch": colony.launch()
+	if kind != &"launch":
+		sound.play(&"place")
 
 
 func _start(new_colony: Colony, message: String) -> void:
@@ -92,6 +112,7 @@ func _start(new_colony: Colony, message: String) -> void:
 	if message:
 		hud.add_log(message)
 	world.setup(colony)
+	ship_panel.setup(colony)
 	set_speed(1)
 	set_tool(Tool.SELECT)
 
@@ -123,6 +144,7 @@ func _process(delta: float) -> void:
 	_update_preview()
 	world.refresh(_time_bank / step)
 	hud.refresh(world.hovered_cell())
+	ship_panel.refresh()
 
 
 func _update_preview() -> void:
@@ -164,7 +186,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_3: set_speed(3)
 		match event.keycode:
 			KEY_ESCAPE:
-				if tool == Tool.SELECT:
+				if ship_panel.visible:
+					ship_panel.hide()
+				elif tool == Tool.SELECT:
 					open_menu()
 				else:
 					set_tool(Tool.SELECT)
@@ -172,6 +196,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_B: set_tool(Tool.SHELTER)
 			KEY_U: set_tool(Tool.UPGRADE)
 			KEY_X: set_tool(Tool.CANCEL)
+			KEY_V:
+				if not colony.finished:
+					ship_panel.toggle()
 
 
 func _on_click(cell: Vector2i, pressed: bool) -> void:
@@ -182,7 +209,10 @@ func _on_click(cell: Vector2i, pressed: bool) -> void:
 			_apply_to_area(_drag_area(cell))
 			_drag_start = Vector2i(-1, -1)
 	elif pressed and colony.in_bounds(cell):
-		if tool == Tool.SHELTER:
+		if tool == Tool.SELECT:
+			if colony.features.get(cell) == Colony.Feature.WRECK:
+				ship_panel.toggle()
+		elif tool == Tool.SHELTER:
 			if colony.place(SHELTER, cell):
 				sound.play(&"place")
 				set_tool(Tool.SELECT)

@@ -3,7 +3,8 @@ extends RefCounted
 ## Toute la simulation, sans aucun affichage. Avance par pas fixes via [method tick].
 
 signal logged(text: String)
-signal ended(victory: bool)
+## [param ending] vaut "departure", "settled" ou "lost".
+signal ended(ending: StringName)
 ## Quelque chose d'audible vient de se produire (nom d'un son de sound_board.gd).
 signal sounded(kind: StringName)
 
@@ -13,6 +14,14 @@ const BUILDINGS: Array[BuildingData] = [
 	preload("res://data/buildings/shelter.tres"),
 	preload("res://data/buildings/house.tres"),
 ]
+
+const SHIP: Array[ShipSectionData] = [
+	preload("res://data/ship/hull.tres"),
+	preload("res://data/ship/power.tres"),
+	preload("res://data/ship/engine.tres"),
+]
+## Au plus deux colons au vaisseau, pour que la récolte continue.
+const MAX_SHIP_CREW := 2
 
 const TICKS_PER_SECOND := 10
 const DAWN_HOUR := 6.0
@@ -33,7 +42,7 @@ const GATHER_HOURS := 1.2
 const HOURS_PER_STROKE := 0.24
 const YIELDS := {
 	Feature.TREE: [&"wood", 3],
-	Feature.ROCK: [&"metal", 2],
+	Feature.ROCK: [&"metal", 3],
 	Feature.BUSH: [&"food", 2],
 }
 const GATHER_SOUNDS := {Feature.TREE: &"chop", Feature.ROCK: &"mine", Feature.BUSH: &"pick"}
@@ -45,12 +54,13 @@ var marked: Dictionary[Vector2i, bool] = {}
 ## Buissons vides : heures restantes avant repousse.
 var regrowing: Dictionary[Vector2i, float] = {}
 var buildings: Array[Building] = []
+var ship: Array[ShipSection] = []
 var colonists: Array[Colonist] = []
 var stock: Dictionary[StringName, int] = {}
 var wreck_cell: Vector2i
 var ticks := 0
 var finished := false
-var victory := false
+var ending: StringName = &""
 
 var _rng := RandomNumberGenerator.new()
 var _grid := AStarGrid2D.new()
@@ -63,6 +73,8 @@ func _init(p_planet: PlanetData, map_seed: int) -> void:
 	_rng.seed = map_seed
 	_hours_per_tick = 24.0 / (planet.day_seconds * TICKS_PER_SECOND)
 	stock = {&"wood": planet.start_wood, &"metal": planet.start_metal, &"food": planet.start_food}
+	for data in SHIP:
+		ship.append(ShipSection.new(data))
 	_generate(map_seed)
 
 
@@ -101,19 +113,112 @@ func tick() -> void:
 		if colonist.alive:
 			_tick_colonist(colonist)
 	if alive_count() == 0:
-		_finish(false)
-	elif elapsed_hours() >= planet.days_to_survive * 24.0:
-		_finish(true)
+		_finish(&"lost")
+	elif has_settled():
+		_finish(&"settled")
 
 
 func alive_count() -> int:
 	return colonists.filter(func(c: Colonist) -> bool: return c.alive).size()
 
 
-func _finish(won: bool) -> void:
+func _finish(p_ending: StringName) -> void:
 	finished = true
-	victory = won
-	ended.emit(won)
+	ending = p_ending
+	ended.emit(ending)
+
+
+# --- Vaisseau ---
+
+func repaired_count() -> int:
+	return _count_sections(ShipSection.Condition.REPAIRED)
+
+
+## Vrai quand tout a été démonté : plus aucun départ possible.
+func is_ship_gone() -> bool:
+	return _count_sections(ShipSection.Condition.SALVAGED) == ship.size()
+
+
+func _count_sections(condition: ShipSection.Condition) -> int:
+	return ship.filter(func(s: ShipSection) -> bool: return s.condition == condition).size()
+
+
+func can_repair(index: int) -> bool:
+	var section := ship[index]
+	return not is_ship_gone() and section.job == ShipSection.Job.NONE \
+			and section.condition != ShipSection.Condition.REPAIRED \
+			and stock[&"wood"] >= section.data.repair_wood and stock[&"metal"] >= section.repair_metal()
+
+
+func repair(index: int) -> bool:
+	if not can_repair(index):
+		return false
+	var section := ship[index]
+	stock[&"wood"] -= section.data.repair_wood
+	stock[&"metal"] -= section.repair_metal()
+	section.job = ShipSection.Job.REPAIR
+	section.work_done = 0.0
+	return true
+
+
+func salvage(index: int) -> bool:
+	var section := ship[index]
+	if section.job != ShipSection.Job.NONE or section.condition == ShipSection.Condition.SALVAGED:
+		return false
+	section.job = ShipSection.Job.SALVAGE
+	section.work_done = 0.0
+	return true
+
+
+## Démonter cette partie ferait-il renoncer au départ ?
+func is_last_salvage(index: int) -> bool:
+	for i in ship.size():
+		if i != index and ship[i].condition != ShipSection.Condition.SALVAGED \
+				and ship[i].job != ShipSection.Job.SALVAGE:
+			return false
+	return true
+
+
+func cancel_ship_job(index: int) -> void:
+	var section := ship[index]
+	if section.job == ShipSection.Job.REPAIR:
+		stock[&"wood"] += section.data.repair_wood
+		stock[&"metal"] += section.repair_metal()
+	section.job = ShipSection.Job.NONE
+	section.work_done = 0.0
+
+
+func can_launch() -> bool:
+	return not finished and repaired_count() == ship.size() \
+			and ship.all(func(s: ShipSection) -> bool: return s.job == ShipSection.Job.NONE) \
+			and stock[&"food"] >= planet.departure_food
+
+
+func launch() -> bool:
+	if not can_launch():
+		return false
+	stock[&"food"] -= planet.departure_food
+	sounded.emit(&"launch")
+	_finish(&"departure")
+	return true
+
+
+## Places dans des bâtiments définitifs (les maisons, pas les abris).
+func house_beds() -> int:
+	var beds := 0
+	for building in buildings:
+		if building.data and building.data.upgrade_to == null:
+			beds += building.data.beds
+	return beds
+
+
+func has_settled() -> bool:
+	return is_ship_gone() and house_beds() >= alive_count() and stock[&"food"] >= planet.settle_food
+
+
+func is_camp_heated() -> bool:
+	return ship.any(func(s: ShipSection) -> bool:
+		return s.data.id == &"power" and s.condition == ShipSection.Condition.REPAIRED)
 
 
 # --- Ordres du joueur ---
@@ -215,7 +320,7 @@ func _update_needs(c: Colonist) -> void:
 		if c.building:
 			rate = c.building.data.sleep_per_hour
 			health_rate += c.building.data.heal_per_hour
-		elif is_night():
+		elif is_night() and not is_camp_heated():
 			health_rate = -planet.cold_per_hour
 		c.energy = minf(c.energy + rate * _hours_per_tick, 100.0)
 	else:
@@ -269,6 +374,8 @@ func _choose_task(c: Colonist) -> void:
 		if building.target and _go(c, Colonist.Task.BUILD, building.cells()):
 			c.building = building
 			return
+	if _choose_ship_work(c):
+		return
 	var food_first := stock[&"food"] < alive_count() * 3
 	var jobs: Array[Vector2i] = []
 	var scores: Dictionary[Vector2i, float] = {}
@@ -286,6 +393,18 @@ func _choose_task(c: Colonist) -> void:
 			return
 
 
+func _choose_ship_work(c: Colonist) -> bool:
+	var crew := colonists.filter(func(other: Colonist) -> bool:
+		return other.task == Colonist.Task.SHIP).size()
+	if crew >= MAX_SHIP_CREW:
+		return false
+	for i in ship.size():
+		if ship[i].job != ShipSection.Job.NONE and _go(c, Colonist.Task.SHIP, _wreck_surroundings()):
+			c.section = i
+			return true
+	return false
+
+
 func _is_claimed(cell: Vector2i) -> bool:
 	return colonists.any(func(c: Colonist) -> bool:
 		return c.task == Colonist.Task.GATHER and c.target_cell == cell)
@@ -296,6 +415,7 @@ func _perform(c: Colonist) -> void:
 		Colonist.Task.GATHER: _gather(c)
 		Colonist.Task.HAUL: _deposit(c)
 		Colonist.Task.BUILD: _build(c)
+		Colonist.Task.SHIP: _work_on_ship(c)
 		Colonist.Task.EAT: _eat(c)
 		Colonist.Task.SLEEP:
 			if not is_night() and c.energy >= 80.0:
@@ -351,6 +471,29 @@ func _build(c: Colonist) -> void:
 		logged.emit("%s : construction terminée." % building.data.display_name)
 		c.clear_task()
 		sounded.emit(&"built")
+
+
+func _work_on_ship(c: Colonist) -> void:
+	var section := ship[c.section]
+	if section.job == ShipSection.Job.NONE:  # terminé par un autre colon, ou annulé
+		c.clear_task()
+		return
+	_strike(c, &"hammer" if section.job == ShipSection.Job.REPAIR else &"mine")
+	section.work_done += _hours_per_tick
+	if section.progress() < 1.0:
+		return
+	if section.job == ShipSection.Job.REPAIR:
+		section.condition = ShipSection.Condition.REPAIRED
+		logged.emit("%s : en état de marche !" % section.data.display_name)
+	else:
+		section.condition = ShipSection.Condition.SALVAGED
+		stock[&"metal"] += section.data.salvage_metal
+		logged.emit("%s en pièces : +%d métal." % [
+			section.data.display_name, section.data.salvage_metal])
+	section.job = ShipSection.Job.NONE
+	section.work_done = 0.0
+	c.clear_task()
+	sounded.emit(&"built")
 
 
 func _eat(c: Colonist) -> void:
@@ -412,6 +555,7 @@ func to_state() -> Dictionary:
 		features = features.duplicate(),
 		marked = marked.duplicate(),
 		regrowing = regrowing.duplicate(),
+		ship = ship.map(func(s: ShipSection) -> Dictionary: return s.to_state()),
 		buildings = buildings.map(func(b: Building) -> Dictionary: return b.to_state()),
 		colonists = colonists.map(func(c: Colonist) -> Dictionary:
 			return c.to_state(buildings.find(c.building))),
@@ -427,6 +571,9 @@ static func from_state(state: Dictionary) -> Colony:
 	colony.marked.assign(state.marked)
 	colony.regrowing.assign(state.regrowing)
 	colony._refresh_grid()
+	var ship_states: Array = state.get("ship", [])  # absent des sauvegardes plus anciennes
+	for i in ship_states.size():
+		colony.ship[i].restore(ship_states[i])
 	for building_state: Dictionary in state.buildings:
 		colony.buildings.append(Building.from_state(building_state, find_building_data))
 	colony.colonists.clear()

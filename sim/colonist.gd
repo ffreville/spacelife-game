@@ -1,12 +1,12 @@
 class_name Colonist
 extends RefCounted
 
-enum Task { IDLE, GATHER, HAUL, BUILD, EAT, SLEEP }
+enum Task { IDLE, GATHER, HAUL, BUILD, EAT, SLEEP, SHIP }
 
 ## Champs simples copiés tels quels dans la sauvegarde.
 const SAVED_FIELDS: Array[StringName] = [&"name", &"alive", &"satiety", &"energy", &"health",
 	&"position", &"previous_position", &"task", &"target_cell", &"work", &"idle_ticks",
-	&"carried_kind", &"carried_amount"]
+	&"carried_kind", &"carried_amount", &"section"]
 
 var name: String
 var alive := true
@@ -22,6 +22,8 @@ var path: Array[Vector2i] = []
 var task := Task.IDLE
 var target_cell: Vector2i
 var building: Building
+## Partie du vaisseau sur laquelle il travaille (-1 : aucune).
+var section := -1
 var work := 0.0
 var idle_ticks := 0
 var carried_kind: StringName = &""
@@ -35,6 +37,7 @@ func cell() -> Vector2i:
 func clear_task() -> void:
 	task = Task.IDLE
 	building = null
+	section = -1
 	work = 0.0
 	idle_ticks = 0
 	path.clear()
@@ -55,6 +58,7 @@ func status() -> String:
 		Task.GATHER: return "Récolte"
 		Task.HAUL: return "Transporte"
 		Task.BUILD: return "Construit"
+		Task.SHIP: return "Au vaisseau"
 		Task.EAT: return "Va manger"
 		Task.SLEEP:
 			if not path.is_empty():
@@ -73,7 +77,8 @@ func to_state(building_index: int) -> Dictionary:
 static func from_state(state: Dictionary, buildings: Array[Building]) -> Colonist:
 	var colonist := Colonist.new()
 	for field in SAVED_FIELDS:
-		colonist.set(field, state[field])
+		if state.has(field):  # absent des sauvegardes plus anciennes
+			colonist.set(field, state[field])
 	colonist.path.assign(state.path)
 	if state.building >= 0:
 		colonist.building = buildings[state.building]

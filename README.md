@@ -4,6 +4,11 @@ Jeu de gestion de colonie en 2D : survivre au crash, bâtir, puis repartir. Godo
 
 **Jouer en ligne :** https://ffreville.github.io/spacelife-game/
 
+## But du jeu
+
+Deux fins possibles : réparer les trois parties du vaisseau et décoller, ou le démonter
+entièrement et fonder une colonie (une maison pour tous et 60 nourriture en réserve).
+
 ## Lancer
 
     godot --path .
@@ -26,6 +31,7 @@ Chaque push sur `main` lance les tests, puis publie la version web sur GitHub Pa
 | Construire un abri | B |
 | Améliorer un abri en maison | U |
 | Annuler (glisser une zone) | X |
+| Panneau de l'épave | V, ou clic sur l'épave |
 | Observer | Échap ou clic droit |
 | Menu, volumes | Échap une seconde fois |
 | Pause / vitesses | Espace / 1, 2, 3 |
@@ -40,5 +46,6 @@ Chaque push sur `main` lance les tests, puis publie la version web sur GitHub Pa
 ## Sauvegarde
 
 Une seule partie, enregistrée toutes les 20 s, à l'ouverture du menu et quand la fenêtre perd
-le focus. Si le contenu de `Colony.to_state()` change, incrémenter `HEADER` dans
-`sim/save_game.gd` : les anciennes sauvegardes seront ignorées.
+le focus. Un champ ajouté à `Colony.to_state()` doit avoir une valeur par défaut
+à la lecture, pour que les anciennes sauvegardes restent lisibles. En cas de changement
+incompatible, incrémenter `HEADER` dans `sim/save_game.gd` : elles seront alors ignorées.

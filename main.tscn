@@ -6,6 +6,7 @@
 [ext_resource type="Script" path="res://view/hud.gd" id="4"]
 [ext_resource type="Script" path="res://view/sound_board.gd" id="5"]
 [ext_resource type="Script" path="res://view/menu.gd" id="6"]
+[ext_resource type="Script" path="res://view/ship_panel.gd" id="7"]
 
 [node name="Main" type="Node"]
 script = ExtResource("1")
@@ -29,6 +30,9 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 mouse_filter = 2
 script = ExtResource("4")
+
+[node name="ShipPanel" type="PanelContainer" parent="UI"]
+script = ExtResource("7")
 
 [node name="Menu" type="ColorRect" parent="UI"]
 script = ExtResource("6")

@@ -4,7 +4,10 @@ extends Resource
 
 @export var display_name: String
 @export var map_size := Vector2i(36, 20)
-@export var days_to_survive := 10
+## Nourriture à embarquer pour décoller.
+@export var departure_food := 20
+## Réserves à réunir pour fonder une colonie, une fois l'épave entièrement démontée.
+@export var settle_food := 60
 ## Durée d'une journée en secondes réelles, à vitesse x1.
 @export var day_seconds := 60.0
 @export var trees := 90

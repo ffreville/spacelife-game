@@ -145,6 +145,7 @@ def main():
     save("ambience_day", day(), 0.5, loop=True)
     save("ambience_night", night(), 0.45, loop=True)
     save("music", music(), 0.5, loop=True)
+    save("launch", mix(5, (0, noise(5, 260, 0.35, 1.2), 1.0), (0, tone(48, 5, 0.4, 1.0, 16), 0.12)), 0.7)
 
 
 if __name__ == "__main__":

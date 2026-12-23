@@ -5,6 +5,7 @@ signal tool_chosen(tool: int)
 signal speed_chosen(index: int)
 signal restart_requested
 signal menu_requested
+signal ship_requested
 ## N'importe quel bouton de la barre a été cliqué.
 signal button_pressed
 
@@ -53,9 +54,7 @@ func setup(colony: Colony) -> void:
 	_colony = colony
 	_logs.clear()
 	_colony.logged.connect(add_log)
-	_colony.ended.connect(_on_ended)
 	_end_screen.hide()
-	_goal_label.text = "Survivre %d jours.\nLes nuits dehors sont glaciales : bâtissez vite un abri." % colony.planet.days_to_survive
 	for child in _cards.get_children():
 		child.queue_free()
 	_card_nodes.clear()
@@ -83,6 +82,7 @@ func refresh(hovered: Vector2i) -> void:
 	_stock_label.text = "Bois  %d      Métal  %d      Nourriture  %d" % [
 		_colony.stock[&"wood"], _colony.stock[&"metal"], _colony.stock[&"food"]]
 	_time_label.text = date_text()
+	_goal_label.text = _goal_text()
 	var info := _describe(hovered)
 	_hint_label.text = info if _tool == 0 and info else HINTS[_tool]
 	for card in _card_nodes:
@@ -95,8 +95,18 @@ func refresh(hovered: Vector2i) -> void:
 
 func date_text() -> String:
 	var hour := _colony.hour()
-	return "Jour %d / %d    %02d:%02d" % [mini(_colony.day(), _colony.planet.days_to_survive),
-		_colony.planet.days_to_survive, int(hour), int(fmod(hour, 1.0) * 6.0) * 10]
+	return "Jour %d    %02d:%02d" % [_colony.day(), int(hour), int(fmod(hour, 1.0) * 6.0) * 10]
+
+
+func _goal_text() -> String:
+	if _colony.is_ship_gone():
+		return "Fonder une colonie :\n- maisons : %d / %d places\n- réserves : %d / %d nourriture" % [
+			_colony.house_beds(), _colony.alive_count(), _colony.stock[&"food"], _colony.planet.settle_food]
+	if _colony.repaired_count() == _colony.ship.size():
+		return "Le vaisseau est prêt : décollez depuis le panneau Épave, avec %d nourriture à bord." % _colony.planet.departure_food
+	var text := "Réparer le vaisseau pour repartir (%d / %d), ou le démonter et rester." % [
+		_colony.repaired_count(), _colony.ship.size()]
+	return text if _colony.is_camp_heated() else text + "\nLes nuits dehors sont glaciales !"
 
 
 func _describe(cell: Vector2i) -> String:
@@ -107,21 +117,28 @@ func _describe(cell: Vector2i) -> String:
 		return "%s : %d places" % [building.data.display_name, building.data.beds]
 	match _colony.features.get(cell, Colony.Feature.NONE):
 		Colony.Feature.TREE: return "Arbre : 3 bois"
-		Colony.Feature.ROCK: return "Rocher : 2 métal"
+		Colony.Feature.ROCK: return "Rocher : 3 métal"
 		Colony.Feature.BUSH:
 			if _colony.regrowing.has(cell):
 				return "Buisson vide : repousse dans %d h" % ceili(_colony.regrowing[cell])
 			return "Buisson : 2 nourriture, puis repousse"
-		Colony.Feature.WRECK: return "Épave : stock de la colonie"
+		Colony.Feature.WRECK: return "Stock de la colonie" if _colony.is_ship_gone() else "Épave : cliquez pour réparer ou démonter"
 	return ""
 
 
-func _on_ended(victory: bool) -> void:
-	_end_title.text = "Colonie sauvée !" if victory else "Colonie perdue"
-	if victory:
-		_end_text.text = "%d survivants après %d jours." % [_colony.alive_count(), _colony.planet.days_to_survive]
-	else:
-		_end_text.text = "Plus personne n'est en vie au jour %d." % _colony.day()
+func show_end() -> void:
+	var alive := _colony.alive_count()
+	var people := "%d survivant%s" % [alive, "s" if alive > 1 else ""]
+	match _colony.ending:
+		&"departure":
+			_end_title.text = "Décollage réussi !"
+			_end_text.text = "%s en route vers les étoiles, au jour %d." % [people, _colony.day()]
+		&"settled":
+			_end_title.text = "Une colonie est née !"
+			_end_text.text = "%s, chez soi sur cette planète, au jour %d." % [people, _colony.day()]
+		_:
+			_end_title.text = "Colonie perdue"
+			_end_text.text = "Plus personne n'est en vie au jour %d." % _colony.day()
 	_end_screen.show()
 
 
@@ -203,6 +220,13 @@ func _build_bottom_bar() -> void:
 	row.add_theme_constant_override("separation", 8)
 	_add_bar(PRESET_BOTTOM_WIDE, 0, -BOTTOM_HEIGHT, 0, 0).add_child(row)
 	_tool_buttons = _add_buttons(row, TOOLS, tool_chosen)
+	var ship_button := Button.new()
+	ship_button.text = "Épave (V)"
+	ship_button.focus_mode = Control.FOCUS_NONE
+	ship_button.pressed.connect(func() -> void:
+		button_pressed.emit()
+		ship_requested.emit())
+	row.add_child(ship_button)
 	_hint_label = _add_label(row, 14, Color("a9b2c3"))
 	_hint_label.size_flags_horizontal = SIZE_EXPAND_FILL
 	_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -223,6 +247,8 @@ func _build_sidebar() -> void:
 	_add_label(column, 17).text = "Journal"
 	_log_label = _add_label(column, 13, Color("a9b2c3"))
 	_log_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_log_label.size_flags_vertical = SIZE_EXPAND_FILL
+	_log_label.clip_text = true  # les messages les plus anciens s'effacent en bas
 
 
 func _add_card(colonist: Colonist) -> void:

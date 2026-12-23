@@ -13,7 +13,9 @@ var failed := 0
 func _initialize() -> void:
 	for t: String in ["test_generation", "test_gather", "test_build_and_upgrade",
 			"test_cancel_refunds", "test_placement_rules", "test_bush_regrows",
-			"test_save_round_trip", "test_bad_saves_ignored", "test_passive_colony_dies", "test_active_colony_survives"]:
+			"test_save_round_trip", "test_bad_saves_ignored", "test_ship_salvage_and_rebuild",
+			"test_power_heats_camp", "test_old_state_loads", "test_passive_colony_dies",
+			"test_departure", "test_settlement"]:
 		if call(t) != true:
 			failed += 1
 			push_error("FAIL %s: did not finish" % t)
@@ -130,6 +132,7 @@ func test_save_round_trip() -> bool:
 		var colony := Colony.new(PLANET, 5)
 		colony.stock[&"wood"] = 10
 		colony.place(SHELTER, find_site(colony))
+		colony.salvage(2)
 		mark_nearest(colony, Colony.Feature.BUSH, 8)
 		mark_nearest(colony, Colony.Feature.TREE, 10)
 		run_hours(colony, hours)
@@ -154,28 +157,88 @@ func test_bad_saves_ignored() -> bool:
 	return true
 
 
+func test_ship_salvage_and_rebuild() -> bool:
+	var colony := Colony.new(PLANET, 1)
+	var hull := colony.ship[0]
+	check(not colony.can_repair(0), "repair refused without resources")
+	check(colony.salvage(0) and not colony.salvage(0), "salvage starts once")
+	run_hours(colony, 6)
+	check(hull.condition == ShipSection.Condition.SALVAGED, "hull salvaged")
+	check(colony.stock[&"metal"] == PLANET.start_metal + hull.data.salvage_metal, "metal recovered")
+	check(hull.repair_metal() > hull.data.repair_metal + hull.data.salvage_metal, "rebuilding costs more")
+	colony.stock[&"wood"] = 100
+	colony.stock[&"metal"] = 100
+	colony.repair(0)
+	colony.cancel_ship_job(0)
+	check(colony.stock[&"wood"] == 100 and colony.stock[&"metal"] == 100, "repair refunded")
+	colony.salvage(1)
+	check(colony.is_last_salvage(2), "last salvage detected")
+	colony.salvage(2)
+	run_hours(colony, 10)
+	check(colony.is_ship_gone() and not colony.can_repair(0), "ship gone for good")
+	return true
+
+
+func test_power_heats_camp() -> bool:
+	for heated: bool in [false, true]:
+		var colony := Colony.new(PLANET, 1)
+		if heated:
+			colony.ship[1].condition = ShipSection.Condition.REPAIRED
+		run_hours(colony, 23)
+		var hurt := colony.colonists.any(func(c: Colonist) -> bool: return c.health < 95.0)
+		check(hurt != heated, "cold hurts only without power (heated: %s)" % heated)
+	return true
+
+
+## Les sauvegardes d'avant le vaisseau restent lisibles.
+func test_old_state_loads() -> bool:
+	var state := Colony.new(PLANET, 1).to_state()
+	state.erase("ship")
+	for colonist: Dictionary in state.colonists:
+		colonist.erase(&"section")
+	var colony := Colony.from_state(state)
+	check(colony.ship.size() == 3 and colony.repaired_count() == 0, "default ship")
+	run_hours(colony, 5)
+	return true
+
+
 func test_passive_colony_dies() -> bool:
 	for map_seed: int in SEEDS:
 		var colony := Colony.new(PLANET, map_seed)
 		run_hours(colony, 300)
-		print("  passif, graine %d : fin jour %d" % [map_seed, colony.day()])
-		check(colony.finished and not colony.victory, "passive loses, seed %d" % map_seed)
+		check(colony.ending == &"lost", "passive loses, seed %d" % map_seed)
 	return true
 
 
-## Joueur simple : il cueille, coupe, construit un abri puis une maison.
-func test_active_colony_survives() -> bool:
+func test_departure() -> bool:
+	return play_through("départ", &"departure", func(colony: Colony) -> void:
+		for i in colony.ship.size():
+			colony.repair(i)
+		colony.launch())
+
+
+func test_settlement() -> bool:
+	return play_through("colonie", &"settled", func(colony: Colony) -> void:
+		for i in colony.ship.size():
+			colony.salvage(i))
+
+
+## Joueur simple : il récolte, bâtit un abri puis une maison, et suit [param strategy].
+func play_through(label: String, expected: StringName, strategy: Callable) -> bool:
 	for map_seed: int in SEEDS:
 		var colony := Colony.new(PLANET, map_seed)
-		mark_nearest(colony, Colony.Feature.BUSH, 10)
-		mark_nearest(colony, Colony.Feature.TREE, 12)
-		mark_nearest(colony, Colony.Feature.ROCK, 6)
-		while not colony.finished:
+		mark_nearest(colony, Colony.Feature.BUSH, 14)
+		mark_nearest(colony, Colony.Feature.TREE, 25)
+		mark_nearest(colony, Colony.Feature.ROCK, 24)
+		while not colony.finished and colony.day() < 40:
 			run_hours(colony, 1)
 			if colony.buildings.is_empty():
 				colony.place(SHELTER, find_site(colony))
-			else:
+			elif colony.house_beds() == 0:
 				colony.upgrade(colony.buildings[0])
-		print("  actif, graine %d : %d en vie, stock %s" % [map_seed, colony.alive_count(), colony.stock])
-		check(colony.victory and colony.alive_count() == 3, "active wins, seed %d" % map_seed)
+			if colony.house_beds() > 0 or expected == &"settled":
+				strategy.call(colony)
+		print("  %s, graine %d : fin jour %d, %d en vie, stock %s" % [
+			label, map_seed, colony.day(), colony.alive_count(), colony.stock])
+		check(colony.ending == expected and colony.alive_count() == 3, "%s, seed %d" % [label, map_seed])
 	return true

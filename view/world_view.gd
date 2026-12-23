@@ -12,6 +12,7 @@ var _blend := 1.0
 var _glow := _make_glow()
 var _smoke: CPUParticles2D
 var _fireflies: CPUParticles2D
+var _launch_msec := -1
 var _hovered := Vector2i(-1, -1)
 
 @onready var ground: TileMapLayer = $Ground
@@ -24,6 +25,7 @@ func _ready() -> void:
 
 func setup(new_colony: Colony) -> void:
 	colony = new_colony
+	_launch_msec = -1
 	ground.tile_set = _make_ground_tiles(colony.planet.ground_color)
 	ground.clear()
 	_smoke.position = (Vector2(colony.wreck_cell) + Vector2(2.6, 0.7)) * CELL
@@ -38,6 +40,7 @@ func setup(new_colony: Colony) -> void:
 func refresh(blend: float) -> void:
 	_blend = blend
 	_fireflies.emitting = darkness() > 0.6
+	_smoke.emitting = colony.ship[2].condition == ShipSection.Condition.DAMAGED
 	queue_redraw()
 
 
@@ -80,6 +83,8 @@ func _draw() -> void:
 	for cell in colony.marked:
 		draw_rect(Rect2(cell * CELL, Vector2(CELL, CELL)).grow(-2), Color(1, 0.85, 0.3, 0.8), false, 2.0)
 	for i in colony.colonists.size():
+		if colony.ending == &"departure" and colony.colonists[i].alive:
+			continue  # à bord
 		_draw_colonist(colony.colonists[i], COLONIST_COLORS[i % COLONIST_COLORS.size()])
 	_draw_night()
 	if preview.has_area():
@@ -110,18 +115,87 @@ func _draw_feature(cell: Vector2i, feature: Colony.Feature) -> void:
 					draw_circle(center + offset, 2.5, Color("e0455e"))
 
 
+func start_launch() -> void:
+	_launch_msec = Time.get_ticks_msec()
+
+
+## Secondes écoulées depuis le décollage, 0 si le vaisseau est au sol.
+func _launch_time() -> float:
+	return (Time.get_ticks_msec() - _launch_msec) / 1000.0 if _launch_msec >= 0 else 0.0
+
+
 func _draw_wreck() -> void:
 	var area := Rect2(colony.wreck_cell * CELL, Colony.WRECK_SIZE * CELL)
 	draw_circle(area.get_center(), 74, Color(0.12, 0.1, 0.09, 0.45))
-	var o := area.position
-	draw_colored_polygon(PackedVector2Array([o + Vector2(4, 48), o + Vector2(34, 14), o + Vector2(108, 10),
-		o + Vector2(124, 30), o + Vector2(118, 74), o + Vector2(36, 84)]), Color("aab4c3"))
+	if colony.is_ship_gone():
+		_draw_crates(area)
+		return
+	var time := _launch_time()
+	var o := area.position + Vector2(-45, -12) * time * time
+	if time > 0.0:
+		o += Vector2(randf_range(-1.5, 1.5), randf_range(-1.5, 1.5))
+		var flame := randf_range(50, 80)
+		draw_colored_polygon(PackedVector2Array([o + Vector2(126, 34), o + Vector2(126 + flame, 50),
+			o + Vector2(126, 66)]), Color("ff9a3c"))
+		draw_colored_polygon(PackedVector2Array([o + Vector2(126, 41), o + Vector2(126 + flame * 0.5, 50),
+			o + Vector2(126, 59)]), Color("fff0b0"))
+	_draw_hull(o, colony.ship[0].condition)
+	_draw_power(o, colony.ship[1].condition)
+	_draw_engine(o, colony.ship[2].condition)
+	for i in colony.ship.size():
+		if colony.ship[i].job != ShipSection.Job.NONE:
+			var bar := Rect2(area.position + Vector2(24, -14 - i * 9), Vector2(80, 6))
+			var color := Color("6cbf6c") if colony.ship[i].job == ShipSection.Job.REPAIR else Color("e0a045")
+			draw_rect(bar, Color(0, 0, 0, 0.6))
+			draw_rect(Rect2(bar.position, Vector2(bar.size.x * colony.ship[i].progress(), 6)), color)
+
+
+func _draw_hull(o: Vector2, condition: ShipSection.Condition) -> void:
+	var outline := PackedVector2Array([o + Vector2(4, 48), o + Vector2(34, 14), o + Vector2(108, 10),
+		o + Vector2(124, 30), o + Vector2(118, 74), o + Vector2(36, 84)])
+	if condition == ShipSection.Condition.SALVAGED:  # il ne reste que l'ossature
+		draw_colored_polygon(outline, Color("2b2f38"))
+		for x: float in [36.0, 58.0, 80.0, 102.0]:
+			draw_line(o + Vector2(x, 14), o + Vector2(x, 80), Color("59616e"), 3.0)
+		outline.append(outline[0])
+		draw_polyline(outline, Color("59616e"), 3.0)
+		return
+	var repaired := condition == ShipSection.Condition.REPAIRED
+	draw_colored_polygon(outline, Color("d5dde8") if repaired else Color("aab4c3"))
 	draw_colored_polygon(PackedVector2Array([o + Vector2(12, 48), o + Vector2(36, 26), o + Vector2(48, 48),
-		o + Vector2(36, 70)]), Color("3d6f94"))
-	draw_rect(Rect2(o + Vector2(62, 32), Vector2(40, 30)), Color("59616e"))
-	draw_line(o + Vector2(56, 14), o + Vector2(70, 82), Color("59616e"), 3.0)
+		o + Vector2(36, 70)]), Color("4fa3d9") if repaired else Color("3d6f94"))
+	if not repaired:
+		draw_line(o + Vector2(56, 14), o + Vector2(70, 82), Color("59616e"), 3.0)
+		draw_line(o + Vector2(62, 40), o + Vector2(48, 58), Color("59616e"), 2.0)
+
+
+func _draw_power(o: Vector2, condition: ShipSection.Condition) -> void:
+	var panel := Rect2(o + Vector2(64, 32), Vector2(38, 30))
+	if condition == ShipSection.Condition.SALVAGED:
+		draw_rect(panel, Color("15181f"))
+		return
+	draw_rect(panel, Color("59616e"))
+	var lit := condition == ShipSection.Condition.REPAIRED
+	for i in 3:
+		draw_rect(Rect2(panel.position + Vector2(5 + i * 11, 6), Vector2(7, 18)),
+				Color("6ff0e0") if lit else Color("3a4049"))
+
+
+func _draw_engine(o: Vector2, condition: ShipSection.Condition) -> void:
+	if condition == ShipSection.Condition.SALVAGED:
+		return
+	var repaired := condition == ShipSection.Condition.REPAIRED
+	draw_rect(Rect2(o + Vector2(116, 34), Vector2(12, 32)), Color("8b93a3") if repaired else Color("4a4f59"))
 	draw_colored_polygon(PackedVector2Array([o + Vector2(84, 74), o + Vector2(114, 72), o + Vector2(124, 94)]),
-		Color("c8553d"))
+		Color("e8603c") if repaired else Color("a04a36"))
+
+
+func _draw_crates(area: Rect2) -> void:
+	for offset: Vector2 in [Vector2(20, 14), Vector2(56, 10), Vector2(84, 32), Vector2(24, 50), Vector2(58, 54)]:
+		var crate := Rect2(area.position + offset, Vector2(30, 28))
+		draw_rect(crate, Color("9a7648"))
+		draw_rect(crate, Color("5e4527"), false, 2.0)
+		draw_line(crate.position, crate.end, Color("5e4527"), 2.0)
 
 
 func _draw_building(building: Building) -> void:
@@ -178,7 +252,12 @@ func _draw_night() -> void:
 		return
 	var pulse := 0.85 + 0.15 * sin(Time.get_ticks_msec() / 700.0)
 	var wreck_center := Vector2(colony.wreck_cell * CELL) + Vector2(Colony.WRECK_SIZE * CELL) / 2.0
-	_draw_glow(wreck_center, 130, Color(0.35, 0.75, 1.0, 0.4 * dark * pulse))
+	match colony.ship[1].condition:
+		ShipSection.Condition.DAMAGED:
+			_draw_glow(wreck_center, 130, Color(0.35, 0.75, 1.0, 0.4 * dark * pulse))
+		ShipSection.Condition.REPAIRED:  # le camp est chauffé
+			if _launch_msec < 0:
+				_draw_glow(wreck_center, 260, Color(1.0, 0.75, 0.45, 0.5 * dark))
 	for building in colony.buildings:
 		if building.data:
 			var center := Vector2(building.cell * CELL) + Vector2(building.size * CELL) / 2.0
