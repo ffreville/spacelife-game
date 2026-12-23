@@ -89,6 +89,12 @@ def night():
     return track
 
 
+def storm():
+    rain = wind(16, 5200, 1)
+    gale = wind(16, 420, 3)
+    return [0.35 * r + 1.6 * g for r, g in zip(rain, gale)]
+
+
 def music():
     beat, track = 1.0, silence(32)
     chords = ((110.0, 261.63, 329.63, 493.88), (87.31, 261.63, 329.63, 440.0),
@@ -146,6 +152,13 @@ def main():
     save("ambience_night", night(), 0.45, loop=True)
     save("music", music(), 0.5, loop=True)
     save("launch", mix(5, (0, noise(5, 260, 0.35, 1.2), 1.0), (0, tone(48, 5, 0.4, 1.0, 16), 0.12)), 0.7)
+    save("ambience_storm", storm(), 0.5, loop=True)
+    save("thunder", mix(3.2, (0, noise(0.25, 2500, 14), 0.8), (0.05, noise(3, 170, 1.3, 0.05), 4.0),
+                        (0.7, noise(2.2, 120, 1.6, 0.2), 3.0)), 0.6)
+    save("alarm", mix(1.3, *((n * 0.42, tone(f, 0.36, 4, 0.02, partials=((1, 1.0), (3, 0.2))), 1.0)
+                             for n, f in enumerate((587.33, 440.0, 587.33)))), 0.4)
+    save("collapse", mix(1.2, (0, noise(1.1, 700, 4), 2.0), (0.05, tone(110, 0.6, 7, slide=-90), 0.8),
+                         (0.25, noise(0.5, 1800, 9), 1.0)), 0.6)
 
 
 if __name__ == "__main__":

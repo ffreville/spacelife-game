@@ -33,6 +33,8 @@ func _ready() -> void:
 	hud.speed_chosen.connect(set_speed)
 	hud.restart_requested.connect(new_game)
 	hud.menu_requested.connect(open_menu)
+	hud.alert_requested.connect(toggle_alert)
+	world.thundered.connect(sound.play.bind(&"thunder"))
 	hud.button_pressed.connect(sound.play.bind(&"click"))
 	hud.ship_requested.connect(ship_panel.toggle)
 	ship_panel.ordered.connect(_on_ship_ordered)
@@ -92,6 +94,16 @@ func _on_ended(ending: StringName) -> void:
 	hud.show_end()
 
 
+func toggle_alert() -> void:
+	if colony.finished:
+		return
+	colony.alert = not colony.alert
+	var missing := colony.missing_refuges()
+	if colony.alert and missing > 0:
+		sound.play(&"error")
+		hud.add_log("Il manque %d place%s à l'abri." % [missing, "s" if missing > 1 else ""])
+
+
 func _on_ship_ordered(kind: StringName, index: int) -> void:
 	match kind:
 		&"repair": colony.repair(index)
@@ -140,7 +152,7 @@ func _process(delta: float) -> void:
 		_since_save += delta
 		if _since_save >= AUTOSAVE_SECONDS:
 			save_game()
-	sound.set_darkness(world.darkness())
+	sound.set_ambience(world.darkness(), colony.storm_strength())
 	_update_preview()
 	world.refresh(_time_bank / step)
 	hud.refresh(world.hovered_cell())
@@ -196,6 +208,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_B: set_tool(Tool.SHELTER)
 			KEY_U: set_tool(Tool.UPGRADE)
 			KEY_X: set_tool(Tool.CANCEL)
+			KEY_A: toggle_alert()
 			KEY_V:
 				if not colony.finished:
 					ship_panel.toggle()

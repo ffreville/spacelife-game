@@ -38,6 +38,10 @@ const HUNGRY := 35.0
 const MEAL := 40.0
 
 const GATHER_HOURS := 1.2
+const STORM_WALK_FACTOR := 0.6
+const MEND_PER_HOUR := 20.0
+## Solidité rendue par unité de bois.
+const MEND_PER_WOOD := 10.0
 ## Temps de travail entre deux coups de hache, de pioche ou de marteau.
 const HOURS_PER_STROKE := 0.24
 const YIELDS := {
@@ -59,6 +63,11 @@ var colonists: Array[Colonist] = []
 var stock: Dictionary[StringName, int] = {}
 var wreck_cell: Vector2i
 var ticks := 0
+## Heures (depuis le crash) de début et de fin de la prochaine tempête, ou de celle en cours.
+var storm_start := 0.0
+var storm_end := 0.0
+## Ordre du joueur : tout le monde se met à l'abri. Levé à la fin de la tempête.
+var alert := false
 var finished := false
 var ending: StringName = &""
 
@@ -66,6 +75,8 @@ var _rng := RandomNumberGenerator.new()
 var _grid := AStarGrid2D.new()
 var _hours_per_tick: float
 var _was_night := false
+var _was_storm := false
+var _was_forecast := false
 
 
 func _init(p_planet: PlanetData, map_seed: int) -> void:
@@ -76,6 +87,7 @@ func _init(p_planet: PlanetData, map_seed: int) -> void:
 	for data in SHIP:
 		ship.append(ShipSection.new(data))
 	_generate(map_seed)
+	_schedule_storm(planet.first_storm_hour * _rng.randf_range(0.9, 1.1))
 
 
 # --- Temps ---
@@ -105,6 +117,7 @@ func tick() -> void:
 		_was_night = is_night()
 		logged.emit("La nuit tombe." if _was_night else "Jour %d : le soleil se lève." % day())
 		sounded.emit(&"night" if _was_night else &"dawn")
+	_update_storm()
 	for cell: Vector2i in regrowing.keys():
 		regrowing[cell] -= _hours_per_tick
 		if regrowing[cell] <= 0.0:
@@ -126,6 +139,73 @@ func _finish(p_ending: StringName) -> void:
 	finished = true
 	ending = p_ending
 	ended.emit(ending)
+
+
+# --- Tempêtes ---
+
+func is_storm() -> bool:
+	return elapsed_hours() >= storm_start and elapsed_hours() < storm_end
+
+
+## Vrai quand une tempête est annoncée mais n'a pas commencé.
+func is_storm_forecast() -> bool:
+	var wait := storm_start - elapsed_hours()
+	return wait > 0.0 and wait <= planet.storm_warning_hours
+
+
+## De 0 (calme) à 1 (plein cœur de la tempête).
+func storm_strength() -> float:
+	var now := elapsed_hours()
+	return clampf(minf(now - storm_start, storm_end - now), 0.0, 1.0)
+
+
+## Nombre de colons qui resteraient dehors si tout le monde devait s'abriter.
+func missing_refuges() -> int:
+	if _is_repaired(&"hull"):
+		return 0
+	var beds := 0
+	for building in buildings:
+		if building.data:
+			beds += building.data.beds
+	return maxi(alive_count() - beds, 0)
+
+
+func _schedule_storm(start: float) -> void:
+	storm_start = start
+	storm_end = start + planet.storm_hours * _rng.randf_range(0.8, 1.2)
+
+
+func _update_storm() -> void:
+	if is_storm_forecast() and not _was_forecast:
+		logged.emit("Une tempête approche !")
+		sounded.emit(&"alarm")
+	_was_forecast = is_storm_forecast()
+	if is_storm() and not _was_storm:
+		logged.emit("La tempête éclate.")
+	elif _was_storm and not is_storm():
+		logged.emit("La tempête est passée.")
+		alert = false
+		_schedule_storm(elapsed_hours() + planet.storm_gap_hours * _rng.randf_range(0.8, 1.2))
+	_was_storm = is_storm()
+	if not is_storm():
+		return
+	for building: Building in buildings.duplicate():
+		if building.data == null:
+			continue
+		building.integrity -= building.data.storm_wear_per_hour * _hours_per_tick
+		if building.integrity <= 0.0:
+			_collapse(building)
+
+
+func _collapse(building: Building) -> void:
+	logged.emit("%s : le bâtiment s'est effondré !" % building.data.display_name)
+	sounded.emit(&"collapse")
+	building.data = null
+	cancel(building.cell)  # rembourse une amélioration en cours
+	buildings.erase(building)
+	for c in colonists:
+		if c.building == building:
+			c.clear_task()
 
 
 # --- Vaisseau ---
@@ -189,7 +269,7 @@ func cancel_ship_job(index: int) -> void:
 
 
 func can_launch() -> bool:
-	return not finished and repaired_count() == ship.size() \
+	return not finished and not is_storm() and repaired_count() == ship.size() \
 			and ship.all(func(s: ShipSection) -> bool: return s.job == ShipSection.Job.NONE) \
 			and stock[&"food"] >= planet.departure_food
 
@@ -217,8 +297,12 @@ func has_settled() -> bool:
 
 
 func is_camp_heated() -> bool:
+	return _is_repaired(&"power")
+
+
+func _is_repaired(id: StringName) -> bool:
 	return ship.any(func(s: ShipSection) -> bool:
-		return s.data.id == &"power" and s.condition == ShipSection.Condition.REPAIRED)
+		return s.data.id == id and s.condition == ShipSection.Condition.REPAIRED)
 
 
 # --- Ordres du joueur ---
@@ -320,11 +404,13 @@ func _update_needs(c: Colonist) -> void:
 		if c.building:
 			rate = c.building.data.sleep_per_hour
 			health_rate += c.building.data.heal_per_hour
-		elif is_night() and not is_camp_heated():
+		elif is_night() and not c.in_ship and not is_camp_heated():
 			health_rate = -planet.cold_per_hour
 		c.energy = minf(c.energy + rate * _hours_per_tick, 100.0)
 	else:
 		c.energy = maxf(c.energy - FATIGUE_PER_HOUR * _hours_per_tick, 0.0)
+	if is_storm() and not c.is_sheltered():
+		health_rate = minf(health_rate, 0.0) - planet.storm_harm_per_hour
 	if c.satiety <= 0.0:
 		health_rate -= STARVATION_PER_HOUR
 	c.health = clampf(c.health + health_rate * _hours_per_tick, 0.0, 100.0)
@@ -341,24 +427,35 @@ func _check_urgent_needs(c: Colonist) -> void:
 	var sleeping := c.task == Colonist.Task.SLEEP
 	if stock[&"food"] > 0 and c.satiety < (10.0 if sleeping else HUNGRY):
 		_go(c, Colonist.Task.EAT, _wreck_surroundings())
+	elif alert and not (sleeping and (c.building or c.in_ship)) and _go_to_refuge(c):
+		return
 	elif not sleeping and (c.energy < 20.0 or (is_night() and c.energy < 70.0)):
 		_go_to_sleep(c)
 
 
 func _go_to_sleep(c: Colonist) -> void:
+	if not _go_to_refuge(c):
+		c.clear_task()
+		c.task = Colonist.Task.SLEEP
+
+
+## Envoie le colon dans le meilleur lit libre, sinon dans la coque du vaisseau.
+func _go_to_refuge(c: Colonist) -> bool:
 	var best: Building = null
 	for building in buildings:
 		if building.data == null or _sleepers(building) >= building.data.beds:
 			continue
 		if best == null or building.data.sleep_per_hour > best.data.sleep_per_hour:
 			best = building
-	c.clear_task()
 	if best:
 		var bed := best.cells()[_sleepers(best) % best.cells().size()]
 		if _go(c, Colonist.Task.SLEEP, [bed]):
 			c.building = best
-			return
-	c.task = Colonist.Task.SLEEP
+			return true
+	if _is_repaired(&"hull") and _go(c, Colonist.Task.SLEEP, _wreck_surroundings()):
+		c.in_ship = true
+		return true
+	return false
 
 
 func _sleepers(building: Building) -> int:
@@ -374,7 +471,7 @@ func _choose_task(c: Colonist) -> void:
 		if building.target and _go(c, Colonist.Task.BUILD, building.cells()):
 			c.building = building
 			return
-	if _choose_ship_work(c):
+	if _choose_mending(c) or _choose_ship_work(c):
 		return
 	var food_first := stock[&"food"] < alive_count() * 3
 	var jobs: Array[Vector2i] = []
@@ -391,6 +488,20 @@ func _choose_task(c: Colonist) -> void:
 		if _go(c, Colonist.Task.GATHER, _surroundings(Rect2i(cell, Vector2i.ONE))):
 			c.target_cell = cell
 			return
+
+
+## Remet en état les bâtiments usés, un colon par bâtiment, une fois le calme revenu.
+func _choose_mending(c: Colonist) -> bool:
+	if is_storm() or stock[&"wood"] <= 0:
+		return false
+	for building in buildings:
+		var taken := colonists.any(func(other: Colonist) -> bool:
+			return other.task == Colonist.Task.MEND and other.building == building)
+		if building.data and building.integrity < 100.0 and not taken \
+				and _go(c, Colonist.Task.MEND, building.cells()):
+			c.building = building
+			return true
+	return false
 
 
 func _choose_ship_work(c: Colonist) -> bool:
@@ -416,9 +527,10 @@ func _perform(c: Colonist) -> void:
 		Colonist.Task.HAUL: _deposit(c)
 		Colonist.Task.BUILD: _build(c)
 		Colonist.Task.SHIP: _work_on_ship(c)
+		Colonist.Task.MEND: _mend(c)
 		Colonist.Task.EAT: _eat(c)
 		Colonist.Task.SLEEP:
-			if not is_night() and c.energy >= 80.0:
+			if not is_night() and c.energy >= 80.0 and not (alert and c.is_sheltered()):
 				c.clear_task()
 
 
@@ -466,11 +578,26 @@ func _build(c: Colonist) -> void:
 	building.work_done += _hours_per_tick
 	if building.work_done >= building.target.work_hours:
 		building.data = building.target
+		building.integrity = 100.0
 		building.target = null
 		building.work_done = 0.0
 		logged.emit("%s : construction terminée." % building.data.display_name)
 		c.clear_task()
 		sounded.emit(&"built")
+
+
+func _mend(c: Colonist) -> void:
+	if is_storm():
+		c.clear_task()
+		return
+	var building := c.building
+	var steps := floori(building.integrity / MEND_PER_WOOD)
+	_strike(c, &"hammer")
+	building.integrity = minf(building.integrity + MEND_PER_HOUR * _hours_per_tick, 100.0)
+	if floori(building.integrity / MEND_PER_WOOD) > steps:
+		stock[&"wood"] -= 1
+	if building.integrity >= 100.0 or stock[&"wood"] <= 0:
+		c.clear_task()
 
 
 func _work_on_ship(c: Colonist) -> void:
@@ -508,7 +635,8 @@ func _eat(c: Colonist) -> void:
 # --- Déplacements ---
 
 func _walk(c: Colonist) -> void:
-	c.position = c.position.move_toward(c.path[0], WALK_SPEED / TICKS_PER_SECOND)
+	var speed := WALK_SPEED * (STORM_WALK_FACTOR if is_storm() else 1.0)
+	c.position = c.position.move_toward(c.path[0], speed / TICKS_PER_SECOND)
 	if c.position.is_equal_approx(c.path[0]):
 		c.path.pop_front()
 
@@ -551,6 +679,10 @@ func to_state() -> Dictionary:
 	return {
 		planet = planet.resource_path,
 		ticks = ticks,
+		storm_start = storm_start,
+		storm_end = storm_end,
+		alert = alert,
+		rng_state = _rng.state,
 		stock = stock.duplicate(),
 		features = features.duplicate(),
 		marked = marked.duplicate(),
@@ -566,6 +698,15 @@ static func from_state(state: Dictionary) -> Colony:
 	var colony := Colony.new(load(state.planet), 0)
 	colony.ticks = state.ticks
 	colony._was_night = colony.is_night()
+	if state.has("storm_start"):
+		colony.storm_start = state.storm_start
+		colony.storm_end = state.storm_end
+		colony.alert = state.alert
+		colony._rng.state = state.rng_state
+	else:  # sauvegarde d'avant les tempêtes : laisser le temps de se préparer
+		colony._schedule_storm(colony.elapsed_hours() + colony.planet.storm_gap_hours / 2.0)
+	colony._was_storm = colony.is_storm()
+	colony._was_forecast = colony.is_storm_forecast()
 	colony.stock.assign(state.stock)
 	colony.features.assign(state.features)
 	colony.marked.assign(state.marked)

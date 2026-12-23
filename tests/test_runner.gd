@@ -14,7 +14,8 @@ func _initialize() -> void:
 	for t: String in ["test_generation", "test_gather", "test_build_and_upgrade",
 			"test_cancel_refunds", "test_placement_rules", "test_bush_regrows",
 			"test_save_round_trip", "test_bad_saves_ignored", "test_ship_salvage_and_rebuild",
-			"test_power_heats_camp", "test_old_state_loads", "test_passive_colony_dies",
+			"test_power_heats_camp", "test_storm_hurts_only_outside", "test_storm_wear_and_mending",
+			"test_hull_is_refuge_and_storm_grounds_ship", "test_old_state_loads", "test_passive_colony_dies",
 			"test_departure", "test_settlement"]:
 		if call(t) != true:
 			failed += 1
@@ -128,7 +129,7 @@ func test_bush_regrows() -> bool:
 
 ## Une partie rechargée doit se dérouler exactement comme l'originale.
 func test_save_round_trip() -> bool:
-	for hours: float in [3.0, 9.0, 20.0, 60.0]:
+	for hours: float in [3.0, 9.0, 20.0, 48.0, 60.0]:
 		var colony := Colony.new(PLANET, 5)
 		colony.stock[&"wood"] = 10
 		colony.place(SHELTER, find_site(colony))
@@ -139,8 +140,8 @@ func test_save_round_trip() -> bool:
 		check(SaveGame.write(colony, TEST_SAVE) == OK, "save written at %d h" % hours)
 		var copy := SaveGame.read(TEST_SAVE)
 		check(copy != null and copy.to_state() == colony.to_state(), "same state at %d h" % hours)
-		run_hours(colony, 50)
-		run_hours(copy, 50)
+		run_hours(colony, 100)  # assez pour tirer au sort la tempête suivante
+		run_hours(copy, 100)
 		check(copy.to_state() == colony.to_state(), "same future from %d h" % hours)
 	SaveGame.erase(TEST_SAVE)
 	check(SaveGame.read(TEST_SAVE) == null, "erased")
@@ -190,13 +191,81 @@ func test_power_heats_camp() -> bool:
 	return true
 
 
-## Les sauvegardes d'avant le vaisseau restent lisibles.
+func test_storm_hurts_only_outside() -> bool:
+	var health: Dictionary[bool, float] = {}
+	for alert: bool in [false, true]:
+		var colony := storm_colony(SHELTER.upgrade_to)
+		colony.alert = alert
+		mark_nearest(colony, Colony.Feature.TREE, 30)
+		run_hours(colony, 7)
+		check(colony.is_storm(), "storm still on")
+		health[alert] = colony.colonists[0].health
+		check(colony.colonists.all(func(c: Colonist) -> bool: return c.is_sheltered()) == alert, "alert shelters")
+	check(health[false] < 95.0 and health[true] > 98.0, "only outside hurts: %s" % health)
+	return true
+
+
+func test_storm_wear_and_mending() -> bool:
+	var colony := storm_colony(SHELTER)
+	check(colony.missing_refuges() == 1, "shelter has two beds for three")
+	colony.alert = true
+	run_hours(colony, 12)
+	check(not colony.is_storm() and not colony.alert, "storm over, alert lifted")
+	check(colony.buildings.size() == 1, "one storm does not destroy a new shelter")
+	run_hours(colony, 20)
+	check(colony.buildings[0].integrity == 100.0, "mended")
+	check(colony.stock[&"wood"] < 50, "mending costs wood")
+	check(colony.storm_start > colony.elapsed_hours(), "next storm scheduled")
+
+	colony = storm_colony(SHELTER)
+	colony.buildings[0].integrity = 20.0
+	colony.alert = true
+	run_hours(colony, 6)
+	check(colony.buildings.is_empty(), "worn shelter collapses")
+	check(colony.colonists.all(func(c: Colonist) -> bool: return c.building == null), "nobody left inside")
+	return true
+
+
+func test_hull_is_refuge_and_storm_grounds_ship() -> bool:
+	var colony := storm_colony(null)
+	for section in colony.ship:
+		section.condition = ShipSection.Condition.REPAIRED
+	colony.stock[&"food"] = 50
+	colony.alert = true
+	check(colony.missing_refuges() == 0, "hull has room for all")
+	run_hours(colony, 3)
+	check(colony.colonists.all(func(c: Colonist) -> bool: return c.in_ship and c.is_sheltered()), "all in ship")
+	check(not colony.launch(), "no launch in a storm")
+	run_hours(colony, 10)
+	check(colony.launch(), "launch after the storm")
+	return true
+
+
+## Colonie avec 50 bois et un bâtiment terminé, au tout début d'une tempête (jour 1, matin).
+func storm_colony(data: BuildingData) -> Colony:
+	var colony := Colony.new(PLANET, 1)
+	colony.stock[&"wood"] = 50
+	if data:
+		var building := Building.new()
+		building.cell = find_site(colony)
+		building.size = data.size
+		building.data = data
+		colony.buildings.append(building)
+	colony.storm_start = 0.5
+	colony.storm_end = 9.5
+	return colony
+
+
+## Les sauvegardes d'avant le vaisseau et les tempêtes restent lisibles.
 func test_old_state_loads() -> bool:
 	var state := Colony.new(PLANET, 1).to_state()
-	state.erase("ship")
+	for key: String in ["ship", "storm_start", "storm_end", "alert", "rng_state"]:
+		state.erase(key)
 	for colonist: Dictionary in state.colonists:
 		colonist.erase(&"section")
+		colonist.erase(&"in_ship")
 	var colony := Colony.from_state(state)
+	check(colony.storm_start > colony.planet.storm_warning_hours, "storm not immediate")
 	check(colony.ship.size() == 3 and colony.repaired_count() == 0, "default ship")
 	run_hours(colony, 5)
 	return true
@@ -232,6 +301,7 @@ func play_through(label: String, expected: StringName, strategy: Callable) -> bo
 		mark_nearest(colony, Colony.Feature.ROCK, 24)
 		while not colony.finished and colony.day() < 40:
 			run_hours(colony, 1)
+			colony.alert = colony.is_storm()
 			if colony.buildings.is_empty():
 				colony.place(SHELTER, find_site(colony))
 			elif colony.house_beds() == 0:

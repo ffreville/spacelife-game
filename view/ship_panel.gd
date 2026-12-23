@@ -75,7 +75,8 @@ func refresh() -> void:
 		row.salvage.text = "Renoncer à partir ?" if _confirming == i else "Démonter : +%d métal" % section.data.salvage_metal
 	_launch.visible = not gone
 	_launch.disabled = not _colony.can_launch()
-	_launch.text = "Décoller (%d nourriture)" % _colony.planet.departure_food
+	_launch.text = "Décollage impossible pendant la tempête" if _colony.is_storm() \
+			else "Décoller (%d nourriture)" % _colony.planet.departure_food
 	if gone:
 		_footer.text = "Il ne reste que des caisses. Votre avenir est ici."
 	else:

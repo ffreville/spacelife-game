@@ -19,6 +19,13 @@ extends Resource
 @export var start_food := 12
 ## Santé perdue par heure en dormant dehors la nuit.
 @export var cold_per_hour := 3.0
+## Première tempête, puis délai moyen entre deux tempêtes, en heures de jeu.
+@export var first_storm_hour := 54.0
+@export var storm_gap_hours := 66.0
+@export var storm_hours := 9.0
+@export var storm_warning_hours := 8.0
+## Santé perdue par heure passée dehors pendant une tempête.
+@export var storm_harm_per_hour := 2.0
 @export var colonist_names: Array[String] = ["Mara", "Ilan", "Noor"]
 @export var ground_color := Color("4a5a3c")
 @export var night_color := Color("0b1238")

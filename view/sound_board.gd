@@ -21,12 +21,15 @@ const EFFECTS: Dictionary[StringName, AudioStream] = {
 	&"dawn": preload("res://assets/sounds/dawn.wav"),
 	&"night": preload("res://assets/sounds/night.wav"),
 	&"death": preload("res://assets/sounds/death.wav"),
+	&"alarm": preload("res://assets/sounds/alarm.wav"),
+	&"thunder": preload("res://assets/sounds/thunder.wav"),
+	&"collapse": preload("res://assets/sounds/collapse.wav"),
 	&"launch": preload("res://assets/sounds/launch.wav"),
 	&"victory": preload("res://assets/sounds/victory.wav"),
 	&"defeat": preload("res://assets/sounds/defeat.wav"),
 }
 ## Sons répétitifs, joués avec une hauteur légèrement variable.
-const VARIED: Array[StringName] = [&"chop", &"mine", &"pick", &"hammer", &"deposit", &"eat"]
+const VARIED: Array[StringName] = [&"chop", &"mine", &"pick", &"hammer", &"deposit", &"eat", &"thunder"]
 
 var volumes := DEFAULT_VOLUMES.duplicate()
 
@@ -34,6 +37,7 @@ var _players: Dictionary[StringName, AudioStreamPlayer] = {}
 var _last_played: Dictionary[StringName, int] = {}
 var _day: AudioStreamPlayer
 var _night: AudioStreamPlayer
+var _storm: AudioStreamPlayer
 
 
 func _ready() -> void:
@@ -43,8 +47,10 @@ func _ready() -> void:
 	_day = _add_player(preload("res://assets/sounds/ambience_day.wav"), &"Ambiance")
 	_night = _add_player(preload("res://assets/sounds/ambience_night.wav"), &"Ambiance")
 	_night.volume_linear = 0.0
+	_storm = _add_player(preload("res://assets/sounds/ambience_storm.wav"), &"Ambiance")
+	_storm.volume_linear = 0.0
 	var music := _add_player(preload("res://assets/sounds/music.wav"), &"Musique")
-	for player: AudioStreamPlayer in [_day, _night, music]:
+	for player: AudioStreamPlayer in [_day, _night, _storm, music]:
 		player.play()
 	_load_volumes()
 
@@ -58,10 +64,12 @@ func play(kind: StringName) -> void:
 	_players[kind].play()
 
 
-## [param darkness] va de 0 (plein jour) à 1 (nuit noire).
-func set_darkness(darkness: float) -> void:
-	_day.volume_linear = 1.0 - darkness
-	_night.volume_linear = darkness
+## [param darkness] va de 0 (plein jour) à 1 (nuit noire), [param storm] de 0 à 1 (tempête).
+func set_ambience(darkness: float, storm: float) -> void:
+	var calm := 1.0 - storm  # oiseaux et grillons se taisent
+	_day.volume_linear = (1.0 - darkness) * calm
+	_night.volume_linear = darkness * calm
+	_storm.volume_linear = storm
 
 
 func set_volume(bus_name: StringName, value: float) -> void:

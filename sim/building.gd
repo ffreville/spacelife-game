@@ -8,6 +8,8 @@ var data: BuildingData
 ## Bâtiment en chantier (null si aucun chantier).
 var target: BuildingData
 var work_done := 0.0
+## Solidité sur 100 ; à zéro, le bâtiment s'effondre.
+var integrity := 100.0
 
 
 func cells() -> Array[Vector2i]:
@@ -29,6 +31,7 @@ func to_state() -> Dictionary:
 		data = data.id if data else &"",
 		target = target.id if target else &"",
 		work_done = work_done,
+		integrity = integrity,
 	}
 
 
@@ -39,4 +42,5 @@ static func from_state(state: Dictionary, find_data: Callable) -> Building:
 	building.data = find_data.call(state.data)
 	building.target = find_data.call(state.target)
 	building.work_done = state.work_done
+	building.integrity = state.get("integrity", 100.0)  # absent des sauvegardes plus anciennes
 	return building

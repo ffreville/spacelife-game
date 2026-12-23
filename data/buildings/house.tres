@@ -12,4 +12,5 @@ work_hours = 10.0
 beds = 3
 sleep_per_hour = 15.0
 heal_per_hour = 2.0
+storm_wear_per_hour = 2.5
 color = Color(0.78, 0.5, 0.32, 1)

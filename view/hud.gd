@@ -6,6 +6,7 @@ signal speed_chosen(index: int)
 signal restart_requested
 signal menu_requested
 signal ship_requested
+signal alert_requested
 ## N'importe quel bouton de la barre a été cliqué.
 signal button_pressed
 
@@ -31,6 +32,8 @@ var _tool := 0
 
 var _stock_label: Label
 var _time_label: Label
+var _storm_label: Label
+var _alert_button: Button
 var _hint_label: Label
 var _log_label: Label
 var _goal_label: Label
@@ -83,6 +86,9 @@ func refresh(hovered: Vector2i) -> void:
 		_colony.stock[&"wood"], _colony.stock[&"metal"], _colony.stock[&"food"]]
 	_time_label.text = date_text()
 	_goal_label.text = _goal_text()
+	_storm_label.text = _storm_text()
+	_storm_label.modulate = Color("ff8a6b") if _colony.is_storm() else Color("ffd166")
+	_alert_button.set_pressed_no_signal(_colony.alert)
 	var info := _describe(hovered)
 	_hint_label.text = info if _tool == 0 and info else HINTS[_tool]
 	for card in _card_nodes:
@@ -96,6 +102,14 @@ func refresh(hovered: Vector2i) -> void:
 func date_text() -> String:
 	var hour := _colony.hour()
 	return "Jour %d    %02d:%02d" % [_colony.day(), int(hour), int(fmod(hour, 1.0) * 6.0) * 10]
+
+
+func _storm_text() -> String:
+	if _colony.is_storm():
+		return "Tempête : encore %d h" % ceili(_colony.storm_end - _colony.elapsed_hours())
+	if _colony.is_storm_forecast():
+		return "Tempête dans %d h" % ceili(_colony.storm_start - _colony.elapsed_hours())
+	return ""
 
 
 func _goal_text() -> String:
@@ -114,7 +128,8 @@ func _describe(cell: Vector2i) -> String:
 	if building:
 		if building.target:
 			return "Chantier : %s (%d %%)" % [building.target.display_name, building.progress() * 100]
-		return "%s : %d places" % [building.data.display_name, building.data.beds]
+		var text := "%s : %d places" % [building.data.display_name, building.data.beds]
+		return text if building.integrity >= 100.0 else text + ", solidité %d %%" % ceili(building.integrity)
 	match _colony.features.get(cell, Colony.Feature.NONE):
 		Colony.Feature.TREE: return "Arbre : 3 bois"
 		Colony.Feature.ROCK: return "Rocher : 3 métal"
@@ -201,6 +216,8 @@ func _build_top_bar() -> void:
 	_add_bar(PRESET_TOP_WIDE, 0, 0, 0, TOP_HEIGHT).add_child(row)
 	_stock_label = _add_label(row, 17)
 	_stock_label.size_flags_horizontal = SIZE_EXPAND_FILL
+	_storm_label = _add_label(row, 17)
+	_storm_label.size_flags_horizontal = SIZE_EXPAND_FILL
 	_time_label = _add_label(row, 17)
 	var gap := Control.new()
 	gap.custom_minimum_size.x = 16
@@ -227,6 +244,20 @@ func _build_bottom_bar() -> void:
 		button_pressed.emit()
 		ship_requested.emit())
 	row.add_child(ship_button)
+	_alert_button = Button.new()
+	_alert_button.text = "À l'abri ! (A)"
+	_alert_button.toggle_mode = true
+	_alert_button.focus_mode = Control.FOCUS_NONE
+	var active := StyleBoxFlat.new()
+	active.bg_color = Color("b5532f")
+	active.set_corner_radius_all(3)
+	active.set_content_margin_all(4)
+	for state: String in ["pressed", "hover_pressed"]:
+		_alert_button.add_theme_stylebox_override(state, active)
+	_alert_button.pressed.connect(func() -> void:
+		button_pressed.emit()
+		alert_requested.emit())
+	row.add_child(_alert_button)
 	_hint_label = _add_label(row, 14, Color("a9b2c3"))
 	_hint_label.size_flags_horizontal = SIZE_EXPAND_FILL
 	_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT

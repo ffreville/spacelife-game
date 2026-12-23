@@ -12,5 +12,7 @@ extends Resource
 @export var beds := 1
 @export var sleep_per_hour := 10.0
 @export var heal_per_hour := 0.0
+## Solidité perdue par heure de tempête, sur 100.
+@export var storm_wear_per_hour := 7.0
 @export var color := Color.WHITE
 @export var upgrade_to: BuildingData

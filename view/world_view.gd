@@ -1,7 +1,11 @@
 extends Node2D
 ## Dessine la colonie avec des formes simples. Ne modifie jamais la simulation.
 
+signal thundered
+
 const CELL := 32
+## Durée d'un éclair, volontairement doux et espacé.
+const FLASH_SECONDS := 0.5
 const COLONIST_COLORS: Array[Color] = [Color("f2c14e"), Color("5bc0eb"), Color("e87ea1"), Color("9bc53d")]
 
 var colony: Colony
@@ -12,6 +16,9 @@ var _blend := 1.0
 var _glow := _make_glow()
 var _smoke: CPUParticles2D
 var _fireflies: CPUParticles2D
+var _rain: CPUParticles2D
+var _flash := 0.0
+var _next_flash := 3.0
 var _launch_msec := -1
 var _hovered := Vector2i(-1, -1)
 
@@ -21,6 +28,19 @@ var _hovered := Vector2i(-1, -1)
 func _ready() -> void:
 	_add_smoke()
 	_add_fireflies()
+	_add_rain()
+
+
+func _process(delta: float) -> void:
+	if colony == null:
+		return
+	_flash = maxf(_flash - delta / FLASH_SECONDS, 0.0)
+	if colony.storm_strength() > 0.5 and not colony.finished:
+		_next_flash -= delta
+		if _next_flash <= 0.0:
+			_next_flash = randf_range(5.0, 11.0)
+			_flash = 1.0
+			thundered.emit()
 
 
 func setup(new_colony: Colony) -> void:
@@ -29,6 +49,8 @@ func setup(new_colony: Colony) -> void:
 	ground.tile_set = _make_ground_tiles(colony.planet.ground_color)
 	ground.clear()
 	_smoke.position = (Vector2(colony.wreck_cell) + Vector2(2.6, 0.7)) * CELL
+	_rain.position = Vector2(colony.planet.map_size.x * CELL / 2.0 + 90, -20)
+	_rain.emission_rect_extents = Vector2(colony.planet.map_size.x * CELL / 2.0 + 110, 10)
 	var half_map := Vector2(colony.planet.map_size * CELL) / 2.0
 	_fireflies.position = half_map
 	_fireflies.emission_rect_extents = half_map - Vector2.ONE * CELL
@@ -39,7 +61,8 @@ func setup(new_colony: Colony) -> void:
 
 func refresh(blend: float) -> void:
 	_blend = blend
-	_fireflies.emitting = darkness() > 0.6
+	_fireflies.emitting = darkness() > 0.6 and not colony.is_storm()
+	_rain.emitting = colony.is_storm()
 	_smoke.emitting = colony.ship[2].condition == ShipSection.Condition.DAMAGED
 	queue_redraw()
 
@@ -101,6 +124,8 @@ func _draw_feature(cell: Vector2i, feature: Colony.Feature) -> void:
 		Colony.Feature.TREE:
 			draw_rect(Rect2(center + Vector2(-3, 4), Vector2(6, 11)), Color("6b4a2f"))
 			var sway := Vector2(sin(Time.get_ticks_msec() / 900.0 + cell.x * 0.7 + cell.y * 0.4) * 1.5, 0)
+			if colony.is_storm():
+				sway += Vector2(sin(Time.get_ticks_msec() / 160.0 + cell.x) * 1.5 - 3.0, 0) * colony.storm_strength()
 			draw_circle(center + sway + Vector2(0, -3), 12, Color("2f6b45"))
 			draw_circle(center + sway * 1.5 + Vector2(-3, -6), 6, Color("3f8557"))
 		Colony.Feature.ROCK:
@@ -209,6 +234,11 @@ func _draw_building(building: Building) -> void:
 		if building.data.upgrade_to == null:
 			for x: float in [6.0, 42.0]:
 				draw_rect(Rect2(area.position + Vector2(x, 34), Vector2(10, 10)), Color("ffe08a"))
+	if building.data and building.integrity < 100.0:
+		var wear := Rect2(area.position + Vector2(4, -4), Vector2(area.size.x - 8, 5))
+		draw_rect(wear, Color(0, 0, 0, 0.6))
+		draw_rect(Rect2(wear.position, Vector2(wear.size.x * building.integrity / 100.0, 5)),
+				Color("ff6b5e").lerp(Color("7ee081"), building.integrity / 100.0))
 	if building.target:
 		if building.data == null:
 			draw_rect(area, Color(0.85, 0.75, 0.5, 0.25))
@@ -224,6 +254,8 @@ func _draw_colonist(c: Colonist, color: Color) -> void:
 	if not c.alive:
 		draw_line(center + Vector2(0, -9), center + Vector2(0, 9), Color.WHITE_SMOKE, 3.0)
 		draw_line(center + Vector2(-6, -3), center + Vector2(6, -3), Color.WHITE_SMOKE, 3.0)
+	elif c.in_ship and c.is_sleeping():
+		return  # à l'intérieur
 	elif c.is_sleeping():
 		draw_circle(center, 7, color.darkened(0.25))
 		draw_string(font, center + Vector2(5, -6), "z z", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
@@ -248,6 +280,8 @@ func _draw_night() -> void:
 	# Teinte orangée, maximale au milieu de l'aube et du crépuscule.
 	draw_rect(map, Color(1.0, 0.45, 0.15, dark * (1.0 - dark) * 0.7))
 	draw_rect(map, Color(colony.planet.night_color, dark * 0.55))
+	draw_rect(map, Color(0.12, 0.16, 0.22, colony.storm_strength() * 0.45))
+	draw_rect(map, Color(0.85, 0.9, 1.0, _flash * _flash * 0.22))
 	if dark <= 0.0:
 		return
 	var pulse := 0.85 + 0.15 * sin(Time.get_ticks_msec() / 700.0)
@@ -326,3 +360,28 @@ func _add_fireflies() -> void:
 	blink.add_point(0.75, Color(0.8, 1.0, 0.4, 0.9))
 	_fireflies.color_ramp = blink
 	add_child(_fireflies)
+
+
+func _add_rain() -> void:
+	var fade := Gradient.new()
+	fade.set_color(0, Color(0.75, 0.85, 1.0, 0.0))
+	fade.set_color(1, Color(0.75, 0.85, 1.0, 0.55))
+	var streak := GradientTexture2D.new()
+	streak.gradient = fade
+	streak.width = 22
+	streak.height = 2
+	_rain = CPUParticles2D.new()
+	_rain.texture = streak
+	_rain.emitting = false
+	_rain.amount = 320
+	_rain.lifetime = 0.9
+	_rain.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+	_rain.direction = Vector2(-0.3, 1)
+	_rain.spread = 2.0
+	_rain.gravity = Vector2.ZERO
+	_rain.initial_velocity_min = 750.0
+	_rain.initial_velocity_max = 900.0
+	# La texture est horizontale : on l'aligne sur la direction de chute.
+	_rain.angle_min = -rad_to_deg(Vector2(-0.3, 1).angle())
+	_rain.angle_max = _rain.angle_min
+	add_child(_rain)

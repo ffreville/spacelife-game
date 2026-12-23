@@ -9,6 +9,9 @@ Jeu de gestion de colonie en 2D : survivre au crash, bâtir, puis repartir. Godo
 Deux fins possibles : réparer les trois parties du vaisseau et décoller, ou le démonter
 entièrement et fonder une colonie (une maison pour tous et 60 nourriture en réserve).
 
+Des tempêtes, annoncées 8 h à l'avance, blessent les colons restés dehors, usent les
+bâtiments (réparés ensuite contre du bois) et empêchent de décoller.
+
 ## Lancer
 
     godot --path .
@@ -32,6 +35,7 @@ Chaque push sur `main` lance les tests, puis publie la version web sur GitHub Pa
 | Améliorer un abri en maison | U |
 | Annuler (glisser une zone) | X |
 | Panneau de l'épave | V, ou clic sur l'épave |
+| Tout le monde à l'abri | A |
 | Observer | Échap ou clic droit |
 | Menu, volumes | Échap une seconde fois |
 | Pause / vitesses | Espace / 1, 2, 3 |
