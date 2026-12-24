@@ -736,10 +736,12 @@ func test_event_flow() -> bool:
 	colony = Colony.new(PLANET, 1)
 	add_building(colony, SHELTER.upgrade_to)
 	var ids: Array[StringName] = []
-	colony.event_started.connect(func() -> void: ids.append(colony.event.id))
+	var note := func() -> void: ids.append(colony.event.id)
+	colony.event_started.connect(note)
 	for i in 8:
 		colony.stock[&"food"] = 100
 		run_hours(colony, 24)
+	colony.event_started.disconnect(note)  # sinon la colonie se retient elle-même en mémoire
 	check(ids.size() >= 4, "several events: %s" % [ids])
 	for i in range(1, 4):
 		check(ids[i] not in ids.slice(0, i), "no early repeat: %s" % [ids])
