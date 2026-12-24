@@ -25,6 +25,8 @@ const EFFECTS: Dictionary[StringName, AudioStream] = {
 	&"alarm": preload("res://assets/sounds/alarm.wav"),
 	&"thunder": preload("res://assets/sounds/thunder.wav"),
 	&"collapse": preload("res://assets/sounds/collapse.wav"),
+	&"research": preload("res://assets/sounds/research.wav"),
+	&"discovery": preload("res://assets/sounds/discovery.wav"),
 	&"launch": preload("res://assets/sounds/launch.wav"),
 	&"victory": preload("res://assets/sounds/victory.wav"),
 	&"defeat": preload("res://assets/sounds/defeat.wav"),

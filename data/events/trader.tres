@@ -1,0 +1,43 @@
+[gd_resource type="Resource" script_class="EventData" format=3]
+
+[ext_resource type="Script" path="res://data/event_data.gd" id="1"]
+[ext_resource type="Script" path="res://data/event_choice.gd" id="2"]
+[ext_resource type="Script" path="res://data/event_outcome.gd" id="3"]
+
+[sub_resource type="Resource" id="o1"]
+script = ExtResource("3")
+text = "Marché conclu : 12 rations contre 15 bois."
+food = 12
+
+[sub_resource type="Resource" id="c1"]
+script = ExtResource("2")
+label = "Échanger du bois contre 12 rations"
+wood_cost = 15
+success = SubResource("o1")
+
+[sub_resource type="Resource" id="o2"]
+script = ExtResource("3")
+text = "Marché conclu : 16 rations contre 12 métal."
+food = 16
+
+[sub_resource type="Resource" id="c2"]
+script = ExtResource("2")
+label = "Échanger du métal contre 16 rations"
+metal_cost = 12
+success = SubResource("o2")
+
+[sub_resource type="Resource" id="o3"]
+script = ExtResource("3")
+text = "La navette repart dans un nuage de poussière."
+
+[sub_resource type="Resource" id="c3"]
+script = ExtResource("2")
+label = "Décliner poliment"
+success = SubResource("o3")
+
+[resource]
+script = ExtResource("1")
+id = &"trader"
+title = "Marchand de passage"
+text = "Une navette cabossée se pose près du camp. Son pilote propose des vivres contre des matériaux."
+choices = Array[ExtResource("2")]([SubResource("c1"), SubResource("c2"), SubResource("c3")])

@@ -1,0 +1,54 @@
+[gd_resource type="Resource" script_class="EventData" format=3]
+
+[ext_resource type="Script" path="res://data/event_data.gd" id="1"]
+[ext_resource type="Script" path="res://data/event_choice.gd" id="2"]
+[ext_resource type="Script" path="res://data/event_outcome.gd" id="3"]
+
+[sub_resource type="Resource" id="o1"]
+script = ExtResource("3")
+text = "Les caisses tiennent bon. Les bêtes s'en vont chercher plus facile."
+
+[sub_resource type="Resource" id="c1"]
+script = ExtResource("2")
+label = "Blinder les caisses"
+metal_cost = 6
+success = SubResource("o1")
+
+[sub_resource type="Resource" id="o2"]
+script = ExtResource("3")
+text = "Après une longue veille, {a} les a toutes chassées."
+memory = "une longue veille"
+mood_a = -4
+
+[sub_resource type="Resource" id="o3"]
+script = ExtResource("3")
+text = "{a} s'est endormi·e, et 8 rations ont disparu."
+food = -8
+memory = "une longue veille"
+mood_a = -6
+
+[sub_resource type="Resource" id="c2"]
+script = ExtResource("2")
+label = "Monter la garde"
+success_chance = 0.6
+success = SubResource("o2")
+failure = SubResource("o3")
+
+[sub_resource type="Resource" id="o4"]
+script = ExtResource("3")
+text = "Les bêtes emportent 8 rations, puis disparaissent."
+food = -8
+
+[sub_resource type="Resource" id="c3"]
+script = ExtResource("2")
+label = "Les laisser faire"
+success = SubResource("o4")
+
+[resource]
+script = ExtResource("1")
+id = &"vermin"
+title = "Des rongeurs !"
+text = "De petites bêtes à six pattes s'attaquent aux réserves de nourriture."
+cast = 1
+min_food = 20
+choices = Array[ExtResource("2")]([SubResource("c1"), SubResource("c2"), SubResource("c3")])

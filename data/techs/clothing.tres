@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="TechData" format=3]
+
+[ext_resource type="Script" path="res://data/tech_data.gd" id="1"]
+[ext_resource type="Resource" path="res://data/techs/medicine.tres" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"clothing"
+display_name = "Combinaisons"
+description = "Froid, soleil et tempêtes blessent 40 % moins."
+branch = "Survie"
+research_hours = 18.0
+requires = ExtResource("2")
+exposure_cut = 0.4

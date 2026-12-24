@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="TechData" format=3]
+
+[ext_resource type="Script" path="res://data/tech_data.gd" id="1"]
+[ext_resource type="Resource" path="res://data/techs/reinforcement.tres" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"hold"
+display_name = "Soute compacte"
+description = "La soute emporte 30 unités de plus en voyage."
+branch = "Technique"
+research_hours = 20.0
+requires = ExtResource("2")
+hold_bonus = 30.0

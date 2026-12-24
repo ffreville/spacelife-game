@@ -1,0 +1,46 @@
+[gd_resource type="Resource" script_class="EventData" format=3]
+
+[ext_resource type="Script" path="res://data/event_data.gd" id="1"]
+[ext_resource type="Script" path="res://data/event_choice.gd" id="2"]
+[ext_resource type="Script" path="res://data/event_outcome.gd" id="3"]
+
+[sub_resource type="Resource" id="o1"]
+script = ExtResource("3")
+text = "Une personne de plus à nourrir, et deux bras de plus au camp."
+newcomer = true
+
+[sub_resource type="Resource" id="c1"]
+script = ExtResource("2")
+label = "L'accueillir"
+success = SubResource("o1")
+
+[sub_resource type="Resource" id="o2"]
+script = ExtResource("3")
+text = "La silhouette repart, le sac plein. Le camp est fier de ce geste."
+memory = "un beau geste"
+mood_all = 5
+
+[sub_resource type="Resource" id="c2"]
+script = ExtResource("2")
+label = "Lui donner des vivres"
+food_cost = 6
+success = SubResource("o2")
+
+[sub_resource type="Resource" id="o3"]
+script = ExtResource("3")
+text = "La silhouette s'éloigne. Personne ne parle beaucoup au dîner."
+memory = "on a refusé quelqu'un"
+mood_all = -6
+
+[sub_resource type="Resource" id="c3"]
+script = ExtResource("2")
+label = "Refuser"
+success = SubResource("o3")
+
+[resource]
+script = ExtResource("1")
+id = &"wanderer"
+title = "Une silhouette au loin"
+text = "Quelqu'un approche à pied, à bout de forces : son vaisseau s'est écrasé plus loin. Cette personne demande à rester."
+needs_room = true
+choices = Array[ExtResource("2")]([SubResource("c1"), SubResource("c2"), SubResource("c3")])

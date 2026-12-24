@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="BuildingData" format=3]
+
+[ext_resource type="Script" path="res://data/building_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"lab"
+display_name = "Labo"
+description = "Deux personnes y étudient de nouvelles technologies (T), à l'abri du dehors."
+wood_cost = 12
+metal_cost = 10
+work_hours = 6.0
+beds = 0
+storm_wear_per_hour = 3.0
+research_desks = 2
+unique = true
+color = Color(0.82, 0.87, 0.92, 1)

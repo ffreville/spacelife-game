@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="BuildingData" format=3]
+
+[ext_resource type="Script" path="res://data/building_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"table"
+display_name = "Table commune"
+description = "On y mange ensemble : le moral monte et les gens sympathisent."
+wood_cost = 12
+work_hours = 3.0
+beds = 0
+storm_wear_per_hour = 2.0
+meal_mood = 8
+unique = true

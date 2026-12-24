@@ -60,12 +60,12 @@ func refresh() -> void:
 			else "Décoller (%d nourriture)" % _colony.departure_food()
 	if gone:
 		_footer.text = "Il ne reste que des caisses. Votre avenir est ici."
-	elif _colony.planet.day_cold_per_hour > 0.0 and _colony.missing_beds() > 0 \
+	elif _colony.planet.is_harsh() and _colony.missing_beds() > 0 \
 			and _colony.ship[0].condition == ShipSection.Condition.REPAIRED:
-		_footer.text = "Ne démontez pas la coque trop tôt : %d personne%s sans lit n'ont qu'elle contre le froid." % [
+		_footer.text = "Ne démontez pas la coque trop tôt : %d personne%s sans lit n'ont pas d'autre abri." % [
 			_colony.missing_beds(), "s" if _colony.missing_beds() > 1 else ""]
 	else:
-		_footer.text = "Réparez les trois parties pour partir ; la soute emportera %d unités de réserves. Une partie démontée peut être reconstruite, mais plus cher. Tout démonter, c'est rester pour de bon." % Colony.HOLD_CAPACITY
+		_footer.text = "Réparez les trois parties pour partir ; la soute emportera %d unités de réserves. Une partie démontée peut être reconstruite, mais plus cher. Tout démonter, c'est rester pour de bon." % _colony.hold_capacity()
 
 
 func _cost_text(section: ShipSection) -> String:

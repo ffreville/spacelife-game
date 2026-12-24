@@ -1,0 +1,39 @@
+[gd_resource type="Resource" script_class="EventData" format=3]
+
+[ext_resource type="Script" path="res://data/event_data.gd" id="1"]
+[ext_resource type="Script" path="res://data/event_choice.gd" id="2"]
+[ext_resource type="Script" path="res://data/event_outcome.gd" id="3"]
+
+[sub_resource type="Resource" id="o1"]
+script = ExtResource("3")
+text = "{a} revient avec du métal récupéré sur un vieux satellite."
+metal = 18
+
+[sub_resource type="Resource" id="o2"]
+script = ExtResource("3")
+text = "Le terrain s'effondre. {a} revient les mains vides, et en boitant."
+health = -25
+
+[sub_resource type="Resource" id="c1"]
+script = ExtResource("2")
+label = "Laisser {a} y aller"
+success_chance = 0.65
+success = SubResource("o1")
+failure = SubResource("o2")
+
+[sub_resource type="Resource" id="o3"]
+script = ExtResource("3")
+text = "Le signal finit par s'éteindre."
+
+[sub_resource type="Resource" id="c2"]
+script = ExtResource("2")
+label = "Ignorer le signal"
+success = SubResource("o3")
+
+[resource]
+script = ExtResource("1")
+id = &"signal"
+title = "Signal radio"
+text = "Un signal faible se répète, à une heure de marche. {a} se porte volontaire pour aller voir."
+cast = 1
+choices = Array[ExtResource("2")]([SubResource("c1"), SubResource("c2")])

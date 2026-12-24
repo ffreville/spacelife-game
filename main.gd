@@ -20,6 +20,8 @@ var speed_index := 1
 var _last_speed := 1
 var _time_bank := 0.0
 var _since_save := 0.0
+## Le jeu s'est mis en pause tout seul pour un événement.
+var _paused_for_event := false
 var _drag_start := Vector2i(-1, -1)
 
 @onready var world: Node2D = $WorldView
@@ -28,7 +30,9 @@ var _drag_start := Vector2i(-1, -1)
 @onready var team_panel: FloatingPanel = $UI/TeamPanel
 @onready var pod_panel: FloatingPanel = $UI/PodPanel
 @onready var build_panel: FloatingPanel = $UI/BuildPanel
-@onready var panels: Array[FloatingPanel] = [ship_panel, team_panel, pod_panel, build_panel]
+@onready var research_panel: FloatingPanel = $UI/ResearchPanel
+@onready var event_panel: FloatingPanel = $UI/EventPanel
+@onready var panels: Array[FloatingPanel] = [ship_panel, team_panel, pod_panel, build_panel, research_panel, event_panel]
 @onready var travel: ColorRect = $UI/Travel
 @onready var menu: ColorRect = $UI/Menu
 @onready var sound: Node = $Sound
@@ -46,6 +50,11 @@ func _ready() -> void:
 	hud.ship_requested.connect(toggle_panel.bind(ship_panel))
 	hud.team_requested.connect(toggle_panel.bind(team_panel))
 	hud.pod_requested.connect(toggle_panel.bind(pod_panel))
+	hud.event_requested.connect(toggle_panel.bind(event_panel))
+	event_panel.answered.connect(sound.play.bind(&"place"))
+	event_panel.visibility_changed.connect(_on_event_panel_toggled)
+	hud.research_requested.connect(toggle_panel.bind(research_panel))
+	research_panel.study_chosen.connect(_on_study_chosen)
 	pod_panel.rescue_toggled.connect(_on_rescue_toggled)
 	ship_panel.ordered.connect(_on_ship_ordered)
 	menu.new_game_requested.connect(new_game)
@@ -137,7 +146,8 @@ func _on_ended(ending: StringName) -> void:
 
 ## Ouvre ou ferme un panneau ; un seul est ouvert à la fois.
 func toggle_panel(panel: FloatingPanel) -> void:
-	var opening := not panel.visible and not colony.finished and (panel != pod_panel or colony.pod != null)
+	var opening := not panel.visible and not colony.finished and (panel != pod_panel or colony.pod != null) \
+			and (panel != event_panel or colony.event != null)
 	_close_panels()
 	panel.visible = opening
 
@@ -152,6 +162,28 @@ func _close_panels() -> bool:
 
 func _on_rescue_toggled() -> void:
 	colony.toggle_rescue()
+	sound.play(&"place")
+
+
+## Un événement s'affiche aussitôt et suspend le temps jusqu'à la fermeture du panneau.
+func _on_event_started() -> void:
+	_close_panels()
+	event_panel.show()
+
+
+func _on_event_panel_toggled() -> void:
+	if event_panel.visible and speed_index != 0:
+		_paused_for_event = true
+		_time_bank = 0.0
+		set_speed(0)
+	elif not event_panel.visible and _paused_for_event:
+		_paused_for_event = false
+		if speed_index == 0:
+			set_speed(_last_speed)
+
+
+func _on_study_chosen(tech: TechData) -> void:
+	colony.study(tech)
 	sound.play(&"place")
 
 
@@ -179,6 +211,8 @@ func _start(new_colony: Colony, message: String) -> void:
 	colony = new_colony
 	colony.sounded.connect(sound.play)
 	colony.ended.connect(_on_ended)
+	colony.talked.connect(world.show_talk)
+	colony.event_started.connect(_on_event_started)
 	_time_bank = 0.0
 	_drag_start = Vector2i(-1, -1)
 	hud.setup(colony)
@@ -249,7 +283,7 @@ func _update_preview() -> void:
 		Tool.BUILD:
 			world.preview = Rect2i(cell, build_data.size)
 			world.preview_ok = colony.can_afford(build_data) and colony.is_area_free(build_data, cell)
-			world.preview_radius = maxf(build_data.protection_radius, build_data.heat_radius)
+			world.preview_radius = build_data.effect_radius()
 		Tool.UPGRADE:
 			var building := colony.building_at(cell)
 			world.preview = Rect2i(building.cell, building.size) if building else Rect2i(cell, Vector2i.ONE)
@@ -291,6 +325,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_A: toggle_alert()
 			KEY_V: toggle_panel(ship_panel)
 			KEY_E: toggle_panel(team_panel)
+			KEY_T: toggle_panel(research_panel)
+			KEY_N: toggle_panel(event_panel)
 			KEY_C: toggle_panel(pod_panel)
 
 
@@ -307,6 +343,8 @@ func _on_click(cell: Vector2i, pressed: bool) -> void:
 				toggle_panel(ship_panel)
 			elif colony.pod and colony.pod.cell == cell:
 				toggle_panel(pod_panel)
+			elif colony.lab() and colony.building_at(cell) == colony.lab():
+				toggle_panel(research_panel)
 		elif tool == Tool.BUILD:
 			if colony.place(build_data, cell):
 				sound.play(&"place")

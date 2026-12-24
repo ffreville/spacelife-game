@@ -1,0 +1,38 @@
+[gd_resource type="Resource" script_class="EventData" format=3]
+
+[ext_resource type="Script" path="res://data/event_data.gd" id="1"]
+[ext_resource type="Script" path="res://data/event_choice.gd" id="2"]
+[ext_resource type="Script" path="res://data/event_outcome.gd" id="3"]
+
+[sub_resource type="Resource" id="o1"]
+script = ExtResource("3")
+text = "On chante faux jusque tard. Voilà longtemps que le camp n'avait pas tant ri."
+memory = "festin d'anniversaire"
+memory_hours = 60
+mood_all = 12
+
+[sub_resource type="Resource" id="c1"]
+script = ExtResource("2")
+label = "Organiser un festin"
+food_cost = 8
+success = SubResource("o1")
+
+[sub_resource type="Resource" id="o2"]
+script = ExtResource("3")
+text = "Une chanson, quelques sourires, et on retourne au travail."
+memory = "une chanson"
+memory_hours = 20
+mood_all = 3
+
+[sub_resource type="Resource" id="c2"]
+script = ExtResource("2")
+label = "Chanter une chanson"
+success = SubResource("o2")
+
+[resource]
+script = ExtResource("1")
+id = &"birthday"
+title = "Anniversaire"
+text = "C'est l'anniversaire de {a}. Personne n'a oublié, mais personne n'ose proposer une fête."
+cast = 1
+choices = Array[ExtResource("2")]([SubResource("c1"), SubResource("c2")])

@@ -7,6 +7,11 @@ signal logged(text: String)
 signal ended(ending: StringName)
 ## Quelque chose d'audible vient de se produire (nom d'un son de sound_board.gd).
 signal sounded(kind: StringName)
+## Deux colons viennent de sympathiser, ou de se disputer.
+signal talked(a: Colonist, b: Colonist, friendly: bool)
+
+## Un événement attend une décision du joueur.
+signal event_started
 
 enum Feature { NONE, TREE, ROCK, BUSH, WRECK }
 
@@ -17,6 +22,37 @@ const BUILDINGS: Array[BuildingData] = [
 	preload("res://data/buildings/workshop.tres"),
 	preload("res://data/buildings/lightning_rod.tres"),
 	preload("res://data/buildings/brazier.tres"),
+	preload("res://data/buildings/canopy.tres"),
+	preload("res://data/buildings/table.tres"),
+	preload("res://data/buildings/lab.tres"),
+	preload("res://data/buildings/greenhouse.tres"),
+]
+const EVENTS: Array[EventData] = [
+	preload("res://data/events/trader.tres"),
+	preload("res://data/events/signal.tres"),
+	preload("res://data/events/quarrel.tres"),
+	preload("res://data/events/fever.tres"),
+	preload("res://data/events/birthday.tres"),
+	preload("res://data/events/wanderer.tres"),
+	preload("res://data/events/tablet.tres"),
+	preload("res://data/events/vermin.tres"),
+	preload("res://data/events/homesick.tres"),
+	preload("res://data/events/sculpture.tres"),
+]
+## Premier événement, délai moyen entre deux, et temps laissé pour répondre, en heures de jeu.
+const FIRST_EVENT_HOUR := 22.0
+const EVENT_GAP_HOURS := 34.0
+const EVENT_ANSWER_HOURS := 10.0
+## Un événement ne fait pas descendre la santé plus bas.
+const EVENT_MIN_HEALTH := 15.0
+const TECHS: Array[TechData] = [
+	preload("res://data/techs/medicine.tres"),
+	preload("res://data/techs/clothing.tres"),
+	preload("res://data/techs/preserves.tres"),
+	preload("res://data/techs/greenhouse.tres"),
+	preload("res://data/techs/tools.tres"),
+	preload("res://data/techs/reinforcement.tres"),
+	preload("res://data/techs/hold.tres"),
 ]
 
 const SHIP: Array[ShipSectionData] = [
@@ -27,16 +63,30 @@ const SHIP: Array[ShipSectionData] = [
 const PLANETS: Array[PlanetData] = [
 	preload("res://data/planets/crash_site.tres"),
 	preload("res://data/planets/frost.tres"),
+	preload("res://data/planets/desert.tres"),
 ]
 ## Unités de bois, métal et nourriture que la soute peut emporter, en tout.
 const HOLD_CAPACITY := 60
 ## Chargement proposé, dans l'ordre d'importance, avant de compléter avec ce qui reste.
 const CARGO_SHARES: Dictionary[StringName, int] = {&"food": 30, &"wood": 20, &"metal": 10}
-## Distance à l'épave, en cases, chauffée de jour par l'énergie réparée.
+## Distance à l'épave, en cases, chauffée ou climatisée de jour par l'énergie réparée.
 const CAMP_HEAT_RADIUS := 7.0
-## Là où il fait froid le jour, un colon affaibli va se réchauffer puis repart.
-const CHILLED_HEALTH := 45.0
-const WARMED_HEALTH := 75.0
+const HEAT_START := 11.0
+const HEAT_END := 17.0
+## Le moral va vers cette base, plus les effets du moment.
+const MORALE_BASE := 55
+const MORALE_PER_HOUR := 2.5
+## Sous ce moral, risque par heure de tout laisser en plan quelque temps.
+const BREAK_MORALE := 15.0
+const BREAK_CHANCE := 0.2
+const SULK_HOURS := 6
+const TALK_DISTANCE := 3.5
+## Chance par heure que deux personnes proches et réveillées se parlent vraiment.
+const TALK_CHANCE := 0.2
+const TALK_WAIT_HOURS := 5
+## Là où il est dur de rester dehors, un colon affaibli va se mettre à l'abri puis repart.
+const WEAK_HEALTH := 45.0
+const RESTED_HEALTH := 75.0
 ## Au plus deux colons au vaisseau (ou la moitié), pour que la récolte continue.
 const MIN_SHIP_CREW := 2
 
@@ -56,9 +106,13 @@ const MEAL := 40.0
 
 const GATHER_HOURS := 1.2
 const RESCUE_HOURS := 1.0
+## Écart de résistance au-delà duquel on laisse son lit.
+const BED_SWAP_MARGIN := 20.0
 ## Distance minimale entre l'épave et une capsule ou un jeune arbre, en cases.
 const WILD_MIN_DISTANCE := 8.0
 const HARVEST_HOURS := 2.0
+## Durée d'une séance au labo, avant de regarder s'il y a plus urgent.
+const RESEARCH_SESSION_HOURS := 1.0
 ## Heures de pousse perdues par heure de tempête.
 const STORM_CROP_LOSS := 2.0
 ## Part des dégâts de tempête qui reste près d'un paratonnerre.
@@ -103,6 +157,19 @@ var alert := false
 ## Capsule de survie en attente, ou null.
 var pod: RescuePod
 var next_pod_hour := 0.0
+## Technologies acquises, et heures passées sur les autres, par identifiant.
+var researched: Array[StringName] = []
+var research_done: Dictionary[StringName, float] = {}
+## Technologie à l'étude, ou null.
+var studying: TechData
+## Événement en attente d'une réponse, ou null, et les personnes concernées.
+var event: EventData
+var event_a: Colonist
+var event_b: Colonist
+var event_deadline := 0.0
+var next_event_hour := 0.0
+## Événements déjà vus, pour ne pas les répéter avant d'avoir fait le tour.
+var seen_events: Array[StringName] = []
 ## Combientième planète de cette partie, et jours passés sur les précédentes.
 var journey := 1
 var past_days := 0
@@ -110,16 +177,24 @@ var finished := false
 var ending: StringName = &""
 
 var _rng := RandomNumberGenerator.new()
+## Tirages du moral et des relations, séparés pour ne pas changer la météo.
+var _social_rng := RandomNumberGenerator.new()
+## Tirages des événements, séparés pour la même raison.
+var _event_rng := RandomNumberGenerator.new()
 var _grid := AStarGrid2D.new()
 var _hours_per_tick: float
 var _was_night := false
 var _was_storm := false
+var _was_hot := false
 var _was_forecast := false
 
 
 func _init(p_planet: PlanetData, map_seed: int) -> void:
 	planet = p_planet
 	_rng.seed = map_seed
+	_social_rng.seed = map_seed + 1000
+	_event_rng.seed = map_seed + 2000
+	next_event_hour = FIRST_EVENT_HOUR * _event_rng.randf_range(0.8, 1.2)
 	_hours_per_tick = 24.0 / (planet.day_seconds * TICKS_PER_SECOND)
 	stock = {&"wood": planet.start_wood, &"metal": planet.start_metal, &"food": planet.start_food}
 	for data in SHIP:
@@ -132,9 +207,9 @@ func _init(p_planet: PlanetData, map_seed: int) -> void:
 # --- Voyage ---
 
 ## Chargement par défaut : les parts prévues, puis le reste de la soute.
-static func default_cargo(available: Dictionary[StringName, int]) -> Dictionary[StringName, int]:
+static func default_cargo(available: Dictionary[StringName, int], capacity := HOLD_CAPACITY) -> Dictionary[StringName, int]:
 	var cargo: Dictionary[StringName, int] = {}
-	var room := HOLD_CAPACITY
+	var room := capacity
 	for kind in CARGO_SHARES:
 		cargo[kind] = mini(available[kind], CARGO_SHARES[kind])
 		room -= cargo[kind]
@@ -152,6 +227,10 @@ func travel_to(destination: PlanetData, cargo: Dictionary[StringName, int], map_
 	next.journey = journey + 1
 	next.past_days = past_days + day()
 	next.stock.assign(cargo)
+	next.researched = researched.duplicate()
+	next.research_done = research_done.duplicate()
+	next.studying = studying
+	next.seen_events = seen_events.duplicate()
 	next.ship[0].condition = ShipSection.Condition.REPAIRED
 	next.colonists.clear()
 	var spots := next._wreck_surroundings()
@@ -166,7 +245,13 @@ func travel_to(destination: PlanetData, cargo: Dictionary[StringName, int], map_
 		c.satiety = 80.0
 		c.energy = 90.0
 		c.health = maxf(c.health, 80.0)
+		c.sulk_hours = 0
+		c.remember("nouveau monde", 10, 48)
 		next.colonists.append(c)
+	for c in next.colonists:  # on n'emporte que les liens avec les gens du voyage
+		for other: String in c.relations.keys():
+			if not next.colonists.any(func(o: Colonist) -> bool: return o.name == other):
+				c.relations.erase(other)
 	return next
 
 
@@ -199,7 +284,12 @@ func tick() -> void:
 		sounded.emit(&"night" if _was_night else &"dawn")
 		if not _was_night:
 			_grow_trees()
+			_remember_night()
 	_update_storm()
+	_update_heat()
+	if ticks % roundi(1.0 / _hours_per_tick) == 0:
+		_update_moods()
+	_update_event()
 	_update_pod()
 	_update_fields()
 	for cell: Vector2i in regrowing.keys():
@@ -293,20 +383,35 @@ func _update_storm() -> void:
 			_collapse(building)
 
 
+## Vrai aux heures où le soleil blesse.
+func is_hot() -> bool:
+	return planet.heat_per_hour > 0.0 and hour() >= HEAT_START and hour() < HEAT_END
+
+
+func _update_heat() -> void:
+	if is_hot() == _was_hot:
+		return
+	_was_hot = is_hot()
+	logged.emit("Le soleil devient brûlant." if _was_hot else "La chaleur retombe.")
+	if not _was_hot and not is_storm() and not is_storm_forecast():
+		alert = false
+
+
 func _update_fields() -> void:
 	for building in buildings:
 		if building.is_field():
-			var rate := 1.0 if _is_warm(building.center()) else planet.crop_growth
-			if is_storm():
+			var rate := 1.0 if building.data.enclosed or _is_comfortable(building.center()) else planet.crop_growth
+			if is_storm() and not building.data.enclosed:
 				rate = -STORM_CROP_LOSS * _storm_exposure(building)
 			building.growth = clampf(building.growth + rate * _hours_per_tick, 0.0, building.data.grow_hours)
 
 
 func _storm_exposure(building: Building) -> float:
+	var exposure := 1.0 - tech_total(&"wear_cut")
 	for other in buildings:
 		if other.data and other.center().distance_to(building.center()) < other.data.protection_radius:
-			return PROTECTED_DAMAGE
-	return 1.0
+			return exposure * PROTECTED_DAMAGE
+	return exposure
 
 
 func _collapse(building: Building) -> void:
@@ -318,6 +423,305 @@ func _collapse(building: Building) -> void:
 	for c in colonists:
 		if c.building == building:
 			c.clear_task()
+
+
+# --- Moral et relations ---
+
+func _update_moods() -> void:
+	var alive := colonists.filter(func(c: Colonist) -> bool: return c.alive)
+	for c: Colonist in alive:
+		c.talk_wait = maxi(c.talk_wait - 1, 0)
+		for text: String in c.memories.keys():
+			c.memories[text][1] -= 1
+			if c.memories[text][1] <= 0:
+				c.memories.erase(text)
+		var target := MORALE_BASE
+		for effect: int in c.mood_factors().values():
+			target += effect
+		c.morale = move_toward(c.morale, clampf(target, 0.0, 100.0), MORALE_PER_HOUR)
+		if c.sulk_hours > 0:
+			c.sulk_hours -= 1
+			if c.sulk_hours == 0:
+				c.remember("a vidé son sac", 25, 36)
+		elif c.morale < BREAK_MORALE and c.task not in [Colonist.Task.EAT, Colonist.Task.HAUL,
+				Colonist.Task.SLEEP, Colonist.Task.RESCUE] and _social_rng.randf() < BREAK_CHANCE:
+			c.clear_task()
+			c.sulk_hours = SULK_HOURS
+			logged.emit("%s craque et ne veut plus travailler." % c.name)
+	for i in alive.size():
+		for j in range(i + 1, alive.size()):
+			var a: Colonist = alive[i]
+			var b: Colonist = alive[j]
+			if a.talk_wait == 0 and b.talk_wait == 0 and not a.is_sleeping() and not b.is_sleeping() \
+					and a.position.distance_to(b.position) < TALK_DISTANCE and _social_rng.randf() < TALK_CHANCE:
+				_talk(a, b)
+
+
+func _talk(a: Colonist, b: Colonist) -> void:
+	var opinion: float = a.relations.get(b.name, 0.0)
+	var chance := 0.53 + opinion / 150.0 + ((a.morale + b.morale) / 2.0 - 50.0) / 250.0
+	if a.profession == b.profession:
+		chance += 0.08
+	if _table():
+		chance += 0.1
+	var friendly := _social_rng.randf() < chance
+	var shift := _social_rng.randf_range(6.0, 12.0)
+	if not a.relations.has(b.name):  # la première impression compte double
+		shift *= 2.0
+	var after := clampf(opinion + (shift if friendly else -shift), -100.0, 100.0)
+	a.relations[b.name] = after
+	b.relations[a.name] = after
+	for pair: Array in [[a, b], [b, a]]:
+		if friendly:
+			pair[0].remember("bon moment avec %s" % pair[1].name, 5, 20)
+		else:
+			pair[0].remember("dispute avec %s" % pair[1].name, -8, 20)
+	if opinion < Colonist.FRIEND and after >= Colonist.FRIEND:
+		logged.emit("%s et %s sont maintenant amis." % [a.name, b.name])
+	elif opinion > Colonist.RIVAL and after <= Colonist.RIVAL:
+		logged.emit("%s et %s ne se supportent plus." % [a.name, b.name])
+	a.talk_wait = TALK_WAIT_HOURS
+	b.talk_wait = TALK_WAIT_HOURS
+	talked.emit(a, b, friendly)
+
+
+func _remember_night() -> void:
+	for c in colonists:
+		if not c.is_sleeping():
+			continue
+		c.memories.erase("nuit dehors")
+		if not c.is_sheltered():
+			c.remember("nuit dehors", -12, 23)
+		elif c.building and c.building.data.upgrade_to == null:
+			c.remember("nuit en maison", 10, 23)
+
+
+func _grieve(lost: Colonist) -> void:
+	for c in colonists:
+		if c.alive:
+			var opinion: float = c.relations.get(lost.name, 0.0)
+			var effect := -30 if opinion >= Colonist.FRIEND else (-4 if opinion <= Colonist.RIVAL else -15)
+			c.remember("deuil de %s" % lost.name, effect, 72)
+			c.relations.erase(lost.name)
+
+
+## Table commune terminée, ou null.
+func _table() -> Building:
+	for building in buildings:
+		if building.data and building.data.meal_mood > 0:
+			return building
+	return null
+
+
+# --- Événements ---
+
+func _update_event() -> void:
+	if event:
+		if not is_event_cast_alive():
+			_close_event()
+		elif elapsed_hours() >= event_deadline:
+			logged.emit(answer(event.choices.size() - 1))
+	elif elapsed_hours() >= next_event_hour and not is_night() and not is_storm() and not alert:
+		_start_event()
+
+
+## Faux si une des personnes concernées est morte entre-temps.
+func is_event_cast_alive() -> bool:
+	return (event_a == null or event_a.alive) and (event_b == null or event_b.alive)
+
+
+func _start_event() -> void:
+	var possible := EVENTS.filter(func(e: EventData) -> bool: return not _find_cast(e).is_empty())
+	var fresh := possible.filter(func(e: EventData) -> bool: return e.id not in seen_events)
+	if fresh.is_empty() and not possible.is_empty():  # on a fait le tour
+		seen_events.clear()
+		fresh = possible
+	if fresh.is_empty():
+		next_event_hour += 6.0
+		return
+	event = fresh[_event_rng.randi() % fresh.size()]
+	var casts := _find_cast(event)
+	var chosen: Array = casts[_event_rng.randi() % casts.size()]
+	event_a = chosen[0]
+	event_b = chosen[1]
+	event_deadline = elapsed_hours() + EVENT_ANSWER_HOURS
+	seen_events.append(event.id)
+	logged.emit("Événement : %s" % event.title)
+	sounded.emit(&"alarm")
+	event_started.emit()
+
+
+## Tous les couples {a}, {b} possibles ; vide si l'événement ne peut pas arriver maintenant.
+func _find_cast(e: EventData) -> Array:
+	if stock[&"food"] < e.min_food or (e.needs_room and (pod or alive_count() >= planet.max_colonists)) \
+			or (e.needs_study and (studying == null or lab() == null)):
+		return []
+	var alive := colonists.filter(func(c: Colonist) -> bool: return c.alive)
+	match e.cast:
+		EventData.Cast.NOBODY: return [[null, null]]
+		EventData.Cast.ONE: return alive.map(func(c: Colonist) -> Array: return [c, null])
+	var pairs := []
+	for a: Colonist in alive:
+		for b: Colonist in alive:
+			var opinion: float = a.relations.get(b.name, 0.0)
+			if a != b and (opinion < 0.0 if e.cast == EventData.Cast.TENSE_PAIR else opinion >= Colonist.FRIEND):
+				pairs.append([a, b])
+	return pairs
+
+
+## Remplace {a} et {b} par les noms des personnes concernées.
+func event_text(text: String) -> String:
+	return text.format({a = event_a.name if event_a else "", b = event_b.name if event_b else ""})
+
+
+func can_answer(index: int) -> bool:
+	var choice := event.choices[index]
+	return stock[&"wood"] >= choice.wood_cost and stock[&"metal"] >= choice.metal_cost \
+			and stock[&"food"] >= choice.food_cost
+
+
+## Applique un choix et renvoie le récit de ce qui s'est passé (vide si c'est impossible).
+func answer(index: int) -> String:
+	if event == null or not can_answer(index):
+		return ""
+	var choice := event.choices[index]
+	stock[&"wood"] -= choice.wood_cost
+	stock[&"metal"] -= choice.metal_cost
+	stock[&"food"] -= choice.food_cost
+	var lucky := choice.success_chance >= 1.0 or _event_rng.randf() < choice.success_chance
+	var outcome := choice.success if lucky else choice.failure
+	var story := event_text(outcome.text)
+	_apply_outcome(outcome)
+	_close_event()
+	return story
+
+
+func _apply_outcome(outcome: EventOutcome) -> void:
+	stock[&"wood"] = maxi(stock[&"wood"] + outcome.wood, 0)
+	stock[&"metal"] = maxi(stock[&"metal"] + outcome.metal, 0)
+	stock[&"food"] = maxi(stock[&"food"] + outcome.food, 0)
+	if event_a and outcome.health != 0:
+		event_a.health = clampf(event_a.health + outcome.health, minf(event_a.health, EVENT_MIN_HEALTH), 100.0)
+	for c in colonists:
+		var effect := outcome.mood_all
+		if c == event_a:
+			effect += outcome.mood_a
+		elif c == event_b:
+			effect += outcome.mood_b
+		if c.alive and effect != 0:
+			c.remember(outcome.memory, effect, outcome.memory_hours)
+	if event_a and event_b and outcome.relation != 0.0:
+		var opinion := clampf(event_a.relations.get(event_b.name, 0.0) + outcome.relation, -100.0, 100.0)
+		event_a.relations[event_b.name] = opinion
+		event_b.relations[event_a.name] = opinion
+	if studying and outcome.research_hours > 0.0:
+		_add_research(outcome.research_hours)
+	if outcome.newcomer:
+		var survivor := _make_survivor()
+		survivor.position = _wreck_surroundings()[0]
+		survivor.previous_position = survivor.position
+		colonists.append(survivor)
+		logged.emit("%s rejoint la colonie." % survivor.name)
+
+
+func _close_event() -> void:
+	event = null
+	event_a = null
+	event_b = null
+	next_event_hour = elapsed_hours() + EVENT_GAP_HOURS * _event_rng.randf_range(0.75, 1.25)
+
+
+# --- Recherche ---
+
+## Somme d'un effet de [TechData] sur toutes les technologies acquises.
+func tech_total(effect: StringName) -> float:
+	var total := 0.0
+	for tech in TECHS:
+		if tech.id in researched:
+			total += tech.get(effect)
+	return total
+
+
+## Technologie à acquérir avant de pouvoir construire ce bâtiment, ou null.
+func missing_tech(data: BuildingData) -> TechData:
+	for tech in TECHS:
+		if tech.unlocks == data and tech.id not in researched:
+			return tech
+	return null
+
+
+func can_study(tech: TechData) -> bool:
+	return tech.id not in researched and (tech.requires == null or tech.requires.id in researched)
+
+
+## Change de sujet d'étude. Le travail déjà fait sur un autre sujet n'est pas perdu.
+func study(tech: TechData) -> bool:
+	if not can_study(tech):
+		return false
+	studying = tech
+	return true
+
+
+## De 0 à 1.
+func research_progress(tech: TechData) -> float:
+	return 1.0 if tech.id in researched else research_done.get(tech.id, 0.0) / tech.research_hours
+
+
+## Labo terminé, ou null.
+func lab() -> Building:
+	for building in buildings:
+		if building.data and building.data.research_desks > 0:
+			return building
+	return null
+
+
+func researchers() -> Array[Colonist]:
+	return colonists.filter(func(c: Colonist) -> bool: return c.task == Colonist.Task.RESEARCH)
+
+
+func _choose_research(c: Colonist) -> bool:
+	if c.is_researching():  # rien de plus urgent : il reste à son poste
+		return true
+	var place := lab()
+	var team := researchers()
+	if studying == null or place == null or team.size() >= place.data.research_desks:
+		return false
+	var desks := place.cells().filter(func(cell: Vector2i) -> bool:
+		return not team.any(func(other: Colonist) -> bool: return other.target_cell == cell))
+	var desk: Vector2i = desks[0]
+	if not _go(c, Colonist.Task.RESEARCH, [desk]):
+		return false
+	c.building = place
+	c.target_cell = desk
+	return true
+
+
+func _research(c: Colonist) -> void:
+	if studying == null:
+		c.clear_task()
+		return
+	var speed := _work_speed(c, Colonist.Work.RESEARCH)
+	c.work += _hours_per_tick
+	if _add_research(_hours_per_tick * speed):
+		c.clear_task()
+	elif c.work >= RESEARCH_SESSION_HOURS and not alert:  # pendant une alerte, le labo sert d'abri
+		sounded.emit(&"research")
+		c.work = 0.0
+		c.idle_ticks = 0
+		_choose_task(c)
+
+
+## Renvoie vrai si cela suffit à terminer l'étude en cours.
+func _add_research(hours: float) -> bool:
+	research_done[studying.id] = research_done.get(studying.id, 0.0) + hours
+	if research_done[studying.id] >= studying.research_hours:
+		logged.emit("Découverte : %s ! Choisissez la suite (T)." % studying.display_name.to_lower())
+		researched.append(studying.id)
+		research_done.erase(studying.id)
+		studying = null
+		sounded.emit(&"discovery")
+		return true
+	return false
 
 
 # --- Capsules de survie ---
@@ -390,7 +794,7 @@ func _send_rescuer() -> void:
 	for c in colonists:
 		if c.task == Colonist.Task.RESCUE:
 			return
-		if not c.alive or c.task in [Colonist.Task.EAT, Colonist.Task.HAUL, Colonist.Task.SLEEP]:
+		if not c.alive or c.sulk_hours > 0 or c.task in [Colonist.Task.EAT, Colonist.Task.HAUL, Colonist.Task.SLEEP]:
 			continue
 		if best == null or c.position.distance_to(pod.cell) < best.position.distance_to(pod.cell):
 			best = c
@@ -527,25 +931,34 @@ func is_camp_heated() -> bool:
 	return _is_repaired(&"power")
 
 
-func _is_warm(point: Vector2) -> bool:
+## À l'abri du froid ou du soleil : près de l'épave alimentée, d'un brasero ou d'une toile.
+func _is_comfortable(point: Vector2) -> bool:
 	if is_camp_heated() and point.distance_to(Vector2(wreck_cell) + Vector2(WRECK_SIZE) / 2.0) < CAMP_HEAT_RADIUS:
 		return true
 	return buildings.any(func(b: Building) -> bool:
-		return b.data and b.data.heat_radius > 0.0 and b.center().distance_to(point) < b.data.heat_radius)
+		if b.data == null:
+			return false
+		var radius := b.data.shade_radius if planet.heat_per_hour > 0.0 and not is_night() else b.data.heat_radius
+		return radius > 0.0 and b.center().distance_to(point) < radius)
 
 
-## Santé que le froid fait perdre à ce colon, par heure.
-func cold_on(c: Colonist) -> float:
+## Santé que le froid ou le soleil fait perdre à ce colon, par heure.
+func climate_harm(c: Colonist) -> float:
 	if c.is_sheltered():
 		return 0.0
-	var cold := planet.day_cold_per_hour
+	var harm := planet.heat_per_hour if is_hot() else planet.day_cold_per_hour
 	if is_night() and c.is_sleeping() and not is_camp_heated():
-		cold = maxf(cold, planet.cold_per_hour)
-	return cold * c.quirk.exposure if cold > 0.0 and not _is_warm(c.position) else 0.0
+		harm = maxf(harm, planet.cold_per_hour)
+	return harm * _exposure(c) if harm > 0.0 and not _is_comfortable(c.position) else 0.0
 
 
-func _is_chilled(c: Colonist, threshold: float) -> bool:
-	return planet.day_cold_per_hour > 0.0 and c.satiety > 20.0 and c.health < threshold
+## Sensibilité au climat et aux tempêtes, 1 = normale.
+func _exposure(c: Colonist) -> float:
+	return c.quirk.exposure * (1.0 - tech_total(&"exposure_cut"))
+
+
+func _is_weakened(c: Colonist, threshold: float) -> bool:
+	return planet.is_harsh() and c.satiety > 20.0 and c.health < threshold
 
 
 func _is_repaired(id: StringName) -> bool:
@@ -604,7 +1017,7 @@ func is_already_built(data: BuildingData) -> bool:
 
 
 func place(data: BuildingData, origin: Vector2i) -> bool:
-	if is_already_built(data) or not can_afford(data) or not is_area_free(data, origin):
+	if missing_tech(data) or is_already_built(data) or not can_afford(data) or not is_area_free(data, origin):
 		return false
 	var building := Building.new()
 	building.cell = origin
@@ -651,7 +1064,7 @@ func _tick_colonist(c: Colonist) -> void:
 
 func _update_needs(c: Colonist) -> void:
 	c.satiety = maxf(c.satiety - HUNGER_PER_HOUR * c.quirk.hunger * _hours_per_tick, 0.0)
-	var health_rate := HEAL_PER_HOUR if c.satiety > 20.0 else 0.0
+	var health_rate := HEAL_PER_HOUR + tech_total(&"heal_bonus") if c.satiety > 20.0 else 0.0
 	if c.is_sleeping():
 		var rate := GROUND_SLEEP_PER_HOUR
 		if c.building:
@@ -662,11 +1075,11 @@ func _update_needs(c: Colonist) -> void:
 		c.energy = maxf(c.energy - FATIGUE_PER_HOUR * c.quirk.fatigue * _hours_per_tick, 0.0)
 	if c.is_sheltered() and c.satiety > 20.0:
 		health_rate += planet.shelter_heal_per_hour
-	var cold := cold_on(c)
-	if cold > 0.0:
-		health_rate = -cold
+	var harm := climate_harm(c)
+	if harm > 0.0:
+		health_rate = -harm
 	if is_storm() and not c.is_sheltered():
-		health_rate = minf(health_rate, 0.0) - planet.storm_harm_per_hour * c.quirk.exposure
+		health_rate = minf(health_rate, 0.0) - planet.storm_harm_per_hour * _exposure(c)
 	if c.satiety <= 0.0:
 		health_rate -= STARVATION_PER_HOUR
 	c.health = clampf(c.health + health_rate * _hours_per_tick, 0.0, 100.0)
@@ -675,6 +1088,7 @@ func _update_needs(c: Colonist) -> void:
 		c.alive = false
 		logged.emit("%s n'a pas survécu." % c.name)
 		sounded.emit(&"death")
+		_grieve(c)
 
 
 func _check_urgent_needs(c: Colonist) -> void:
@@ -682,10 +1096,12 @@ func _check_urgent_needs(c: Colonist) -> void:
 		return
 	var sleeping := c.task == Colonist.Task.SLEEP
 	if stock[&"food"] > 0 and c.satiety < (10.0 if sleeping else HUNGRY):
-		_go(c, Colonist.Task.EAT, _wreck_surroundings())
-	elif alert and not (sleeping and (c.building or c.in_ship)) and _go_to_refuge(c):
+		var table := _table()
+		if table == null or not _go(c, Colonist.Task.EAT, _place_in(table, c)):
+			_go(c, Colonist.Task.EAT, _wreck_surroundings())
+	elif alert and not (sleeping and (c.building or c.in_ship)) and not c.is_researching() and _go_to_refuge(c):
 		return
-	elif not sleeping and _is_chilled(c, CHILLED_HEALTH) and _go_to_refuge(c):
+	elif not sleeping and _is_weakened(c, WEAK_HEALTH) and _go_to_refuge(c):
 		return
 	elif not sleeping and (c.energy < 20.0 or (is_night() and c.energy < 70.0)):
 		_go_to_sleep(c)
@@ -713,7 +1129,29 @@ func _go_to_refuge(c: Colonist) -> bool:
 	if _is_repaired(&"hull") and _go(c, Colonist.Task.SLEEP, _wreck_surroundings()):
 		c.in_ship = true
 		return true
-	return false
+	return _take_bed_of_stronger(c)
+
+
+## Quand les lits manquent et que dormir dehors est dangereux, le plus solide laisse sa place.
+func _take_bed_of_stronger(c: Colonist) -> bool:
+	var strongest: Colonist = null
+	for other in colonists:
+		if other.task == Colonist.Task.SLEEP and other.building \
+				and (strongest == null or _resilience(other) > _resilience(strongest)):
+			strongest = other
+	if strongest == null or _resilience(strongest) < _resilience(c) + BED_SWAP_MARGIN:
+		return false
+	var bed := strongest.building
+	if not _go(c, Colonist.Task.SLEEP, _place_in(bed, c)):
+		return false
+	c.building = bed
+	strongest.clear_task()
+	logged.emit("%s laisse son lit à %s." % [strongest.name, c.name])
+	return true
+
+
+func _resilience(c: Colonist) -> float:
+	return c.health / c.quirk.exposure
 
 
 func _sleepers(building: Building) -> int:
@@ -723,7 +1161,14 @@ func _sleepers(building: Building) -> int:
 
 func _choose_task(c: Colonist) -> void:
 	c.idle_ticks += 1
+	if c.sulk_hours > 0:
+		return
 	if c.idle_ticks % 5 != 1:  # inutile de rechercher du travail à chaque pas
+		return
+	# Sans personne dont c'est la priorité, un chantier attendrait la fin de toutes les récoltes.
+	var no_builder := not colonists.any(func(other: Colonist) -> bool:
+		return other.alive and other.priorities[Colonist.Work.BUILDING] == Colonist.Priority.HIGH)
+	if no_builder and c.priorities[Colonist.Work.BUILDING] == Colonist.Priority.NORMAL and _choose_construction(c):
 		return
 	for level: int in [Colonist.Priority.HIGH, Colonist.Priority.NORMAL]:
 		if c.priorities[Colonist.Work.BUILDING] == level \
@@ -731,11 +1176,19 @@ func _choose_task(c: Colonist) -> void:
 			return
 		if _choose_gathering(c, level):
 			return
+		if c.priorities[Colonist.Work.RESEARCH] == level and _choose_research(c):
+			return
+
+
+## Chacun sa case dans un bâtiment, pour ne pas s'empiler.
+func _place_in(building: Building, c: Colonist) -> Array[Vector2i]:
+	var cells := building.cells()
+	return [cells[colonists.find(c) % cells.size()]]
 
 
 func _choose_construction(c: Colonist) -> bool:
 	for building in buildings:
-		if building.target and _go(c, Colonist.Task.BUILD, building.cells()):
+		if building.target and _go(c, Colonist.Task.BUILD, _place_in(building, c)):
 			c.building = building
 			return true
 	return false
@@ -819,11 +1272,22 @@ func _perform(c: Colonist) -> void:
 		Colonist.Task.MEND: _mend(c)
 		Colonist.Task.RESCUE: _rescue(c)
 		Colonist.Task.HARVEST: _harvest(c)
+		Colonist.Task.RESEARCH: _research(c)
 		Colonist.Task.EAT: _eat(c)
 		Colonist.Task.SLEEP:
 			if not is_night() and c.energy >= 80.0 \
-					and not (c.is_sheltered() and (alert or _is_chilled(c, WARMED_HEALTH))):
+					and not (c.is_sheltered() and (alert or _is_weakened(c, RESTED_HEALTH))):
 				c.clear_task()
+
+
+## Unités rapportées par une récolte, hors métier.
+func yield_of(feature: Feature) -> int:
+	var bonus := 0 if feature == Feature.BUSH else roundi(tech_total(&"yield_bonus"))
+	return YIELDS[feature][1] + bonus
+
+
+func hold_capacity() -> int:
+	return HOLD_CAPACITY + roundi(tech_total(&"hold_bonus"))
 
 
 func _gather(c: Colonist) -> void:
@@ -835,7 +1299,7 @@ func _gather(c: Colonist) -> void:
 	if c.work < GATHER_HOURS:
 		return
 	c.carried_kind = YIELDS[feature][0]
-	c.carried_amount = YIELDS[feature][1]
+	c.carried_amount = yield_of(feature)
 	if feature == Feature.BUSH:
 		if c.profession == Colonist.Work.FORAGING:
 			c.carried_amount += FORAGER_BONUS
@@ -868,7 +1332,7 @@ func _work_speed(c: Colonist, kind: Colonist.Work) -> float:
 	for building in buildings:
 		if building.data:
 			bonus = maxf(bonus, building.data.tool_bonus)
-	return c.work_speed(kind) * (1.0 + bonus)
+	return c.work_speed(kind) * (1.0 + bonus) * c.morale_speed()
 
 
 ## Avance le travail d'un pas, avec un son à chaque coup porté.
@@ -906,7 +1370,7 @@ func _build(c: Colonist) -> void:
 
 
 func _mend(c: Colonist) -> void:
-	if is_storm():
+	if is_storm() or stock[&"wood"] <= 0:  # un autre a pu prendre le dernier bois
 		c.clear_task()
 		return
 	var building := c.building
@@ -945,11 +1409,15 @@ func _work_on_ship(c: Colonist) -> void:
 
 
 func _eat(c: Colonist) -> void:
+	var table := _table()
+	if stock[&"food"] > 0 and table and Rect2i(table.cell, table.size).has_point(c.cell()):
+		c.remember("repas à table", table.data.meal_mood, 24)
 	if stock[&"food"] > 0:
 		sounded.emit(&"eat")
-	while stock[&"food"] > 0 and c.satiety <= 100.0 - MEAL:
+	var meal := MEAL + tech_total(&"meal_bonus")
+	while stock[&"food"] > 0 and c.satiety <= 100.0 - meal:
 		stock[&"food"] -= 1
-		c.satiety += MEAL
+		c.satiety += meal
 	c.clear_task()
 
 
@@ -1009,7 +1477,18 @@ func to_state() -> Dictionary:
 		pod = pod.to_state() if pod else {},
 		next_pod_hour = next_pod_hour,
 		rng_state = _rng.state,
+		social_rng_state = _social_rng.state,
+		event_rng_state = _event_rng.state,
+		event = event.id if event else &"",
+		event_a = colonists.find(event_a),
+		event_b = colonists.find(event_b),
+		event_deadline = event_deadline,
+		next_event_hour = next_event_hour,
+		seen_events = seen_events.duplicate(),
 		stock = stock.duplicate(),
+		researched = researched.duplicate(),
+		research_done = research_done.duplicate(),
+		studying = studying.id if studying else &"",
 		features = features.duplicate(),
 		marked = marked.duplicate(),
 		regrowing = regrowing.duplicate(),
@@ -1036,8 +1515,16 @@ static func from_state(state: Dictionary) -> Colony:
 	else:  # sauvegarde d'avant les tempêtes : laisser le temps de se préparer
 		colony._schedule_storm(colony.elapsed_hours() + colony.planet.storm_gap_hours / 2.0)
 	colony._was_storm = colony.is_storm()
+	colony._was_hot = colony.is_hot()
+	if state.has("social_rng_state"):
+		colony._social_rng.state = state.social_rng_state
 	colony._was_forecast = colony.is_storm_forecast()
 	colony.stock.assign(state.stock)
+	colony.researched.assign(state.get("researched", []))
+	colony.research_done.assign(state.get("research_done", {}))
+	for tech in TECHS:
+		if tech.id == state.get("studying", &""):
+			colony.studying = tech
 	colony.features.assign(state.features)
 	colony.marked.assign(state.marked)
 	colony.regrowing.assign(state.regrowing)
@@ -1050,6 +1537,7 @@ static func from_state(state: Dictionary) -> Colony:
 	colony.colonists.clear()
 	for colonist_state: Dictionary in state.colonists:
 		colony.colonists.append(Colonist.from_state(colonist_state, colony.buildings))
+	colony._restore_event(state)
 	if state.has("next_pod_hour"):
 		colony.next_pod_hour = state.next_pod_hour
 		if state.pod:
@@ -1058,6 +1546,21 @@ static func from_state(state: Dictionary) -> Colony:
 		colony.next_pod_hour = colony.elapsed_hours() + colony.planet.pod_gap_hours / 2.0
 		colony._give_characters()
 	return colony
+
+
+func _restore_event(state: Dictionary) -> void:
+	if not state.has("next_event_hour"):  # sauvegarde d'avant les événements
+		next_event_hour = elapsed_hours() + EVENT_GAP_HOURS / 2.0
+		return
+	next_event_hour = state.next_event_hour
+	event_deadline = state.event_deadline
+	_event_rng.state = state.event_rng_state
+	seen_events.assign(state.seen_events)
+	for candidate in EVENTS:
+		if candidate.id == state.event:
+			event = candidate
+	event_a = colonists[state.event_a] if state.event_a >= 0 else null
+	event_b = colonists[state.event_b] if state.event_b >= 0 else null
 
 
 ## Renvoie null pour un identifiant vide ou inconnu.
@@ -1106,7 +1609,7 @@ func _generate(map_seed: int) -> void:
 
 ## Répartit des métiers et des traits tous différents, tant qu'il y en a assez.
 func _give_characters() -> void:
-	var works := _shuffled(range(Colonist.WORK_NAMES.size()))
+	var works := _shuffled(range(Colonist.STARTING_WORKS))
 	var quirks := _shuffled(range(Colonist.TRAITS.size()))
 	for i in colonists.size():
 		colonists[i].give_character(works[i % works.size()], Colonist.TRAITS[quirks[i % quirks.size()]])

@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="PlanetData" format=3]
+
+[ext_resource type="Script" path="res://data/planet_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+display_name = "Ocre"
+description = "Le soleil blesse de 11 h à 17 h, le bois est rare et le sable use tout. Le métal affleure. Prévoyez des toiles."
+departure_food_each = 9
+trees = 34
+trees_per_day = 2
+rocks = 46
+bushes = 11
+bush_regrow_hours = 46.0
+crop_growth = 0.6
+heat_per_hour = 2.5
+shelter_heal_per_hour = 1.5
+first_storm_hour = 40.0
+storm_gap_hours = 46.0
+storm_hours = 7.0
+arid = true
+ground_color = Color(0.71, 0.53, 0.35, 1)
+night_color = Color(0.09, 0.06, 0.2, 1)

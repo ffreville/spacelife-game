@@ -11,13 +11,24 @@ entièrement et fonder une colonie (une maison pour tous et assez de nourriture 
 
 Après un décollage, on peut s'arrêter là ou continuer sur une autre planète avec son équipage
 et une soute de 60 unités. Chaque planète (`data/planets/`) a ses règles : sur Givre, le froid
-blesse même le jour, sauf près d'un brasero.
+blesse même le jour, sauf près d'un brasero ; sur Ocre, c'est le soleil de midi, sauf sous une toile.
 
 Des tempêtes, annoncées 8 h à l'avance, blessent les colons restés dehors, usent les
 bâtiments (réparés ensuite contre du bois) et empêchent de décoller.
 
+Le moral dépend des repas, des nuits, des deuils et des relations. Il change la vitesse de
+travail, et un colon à bout s'arrête quelques heures. Ceux qui se croisent deviennent amis ou
+rivaux ; une table commune aide.
+
 Un champ nourrit régulièrement, un atelier accélère tout le travail, un paratonnerre protège
 ce qui l'entoure.
+
+Au labo, deux personnes étudient des technologies (`data/techs/`) : guérir plus vite, moins
+souffrir dehors, cultiver sous serre, agrandir la soute... Elles restent acquises sur les
+planètes suivantes.
+
+De temps en temps, un événement (`data/events/`) met le jeu en pause et demande une décision.
+Sans réponse sous 10 h, le dernier choix s'applique.
 
 Chaque colon a un métier, un trait (`data/traits/`) et des priorités de travail. Des capsules
 de survie tombent parfois : on peut secourir la personne à bord avant que l'air ne manque.
@@ -30,6 +41,7 @@ de survie tombent parfois : on peut secourir la personne à bord avant que l'air
 
     godot --headless --path . --import
     godot --headless --path . --script res://tests/test_runner.gd
+    godot --headless --path . --script res://tests/test_runner.gd -- test_research  # un seul test
 
 ## Déployer
 
@@ -47,6 +59,8 @@ Chaque push sur `main` lance les tests, puis publie la version web sur GitHub Pa
 | Panneau de l'épave | V, ou clic sur l'épave |
 | Tout le monde à l'abri | A |
 | Panneau de l'équipe (priorités) | E |
+| Recherche | T, ou clic sur le labo |
+| Événement en attente | N |
 | Capsule de survie | C, ou clic sur la capsule |
 | Observer | Échap ou clic droit |
 | Menu, volumes | Échap une seconde fois |
@@ -56,7 +70,7 @@ Chaque push sur `main` lance les tests, puis publie la version web sur GitHub Pa
 
 - `sim/` : la simulation, sans affichage (`Colony.tick()`)
 - `view/` : dessin de la carte et interface
-- `data/` : bâtiments et planètes en fichiers `.tres`
+- `data/` : bâtiments, planètes, technologies et événements en fichiers `.tres`
 - `assets/sounds/` : sons générés par `python3 tools/make_sounds.py`
 
 ## Sauvegarde

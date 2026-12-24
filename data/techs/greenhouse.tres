@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="TechData" format=3]
+
+[ext_resource type="Script" path="res://data/tech_data.gd" id="1"]
+[ext_resource type="Resource" path="res://data/techs/preserves.tres" id="2"]
+[ext_resource type="Resource" path="res://data/buildings/greenhouse.tres" id="3"]
+
+[resource]
+script = ExtResource("1")
+id = &"greenhouse"
+display_name = "Culture sous serre"
+description = "Débloque la serre, qui pousse par tous les temps."
+branch = "Nourriture"
+research_hours = 18.0
+requires = ExtResource("2")
+unlocks = ExtResource("3")

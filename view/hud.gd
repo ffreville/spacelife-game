@@ -9,6 +9,8 @@ signal ship_requested
 signal alert_requested
 signal team_requested
 signal pod_requested
+signal research_requested
+signal event_requested
 ## N'importe quel bouton de la barre a été cliqué.
 signal button_pressed
 
@@ -18,16 +20,16 @@ const BOTTOM_HEIGHT := 60
 const MAX_LOGS := 6
 # Même ordre que l'enum Tool de main.gd.
 const TOOLS: Array[String] = ["Observer (Échap)", "Récolter (R)", "Construire (B)",
-	"Maison : 15 bois, 10 métal (U)", "Annuler (X)"]
+	"Maison (U)", "Annuler (X)"]
 const HINTS: Array[String] = [
 	"Survolez la carte pour l'inspecter.",
 	"Glissez sur des arbres, rochers ou buissons à récolter.",
 	"%s : cliquez sur une zone libre de %d x %d.",
-	"Cliquez sur un abri terminé pour l'améliorer.",
+	"Cliquez sur un abri terminé pour en faire une maison : 15 bois, 10 métal.",
 	"Glissez pour annuler des récoltes ou des chantiers (remboursés).",
 ]
-const GAUGES: Array[String] = ["Satiété", "Énergie", "Santé"]
-const GAUGE_COLORS: Array[Color] = [Color("e0a045"), Color("5b9bd5"), Color("6cbf6c")]
+const GAUGES: Array[String] = ["Satiété", "Énergie", "Santé", "Moral"]
+const GAUGE_COLORS: Array[Color] = [Color("e0a045"), Color("5b9bd5"), Color("6cbf6c"), Color("c58af0")]
 const SPEEDS: Array[String] = ["Pause", "x1", "x2", "x4"]
 
 var _colony: Colony
@@ -40,6 +42,8 @@ var _time_label: Label
 var _storm_label: Label
 var _alert_button: Button
 var _pod_button: Button
+var _research_button: Button
+var _event_button: Button
 var _hint_label: Label
 var _log_label: Label
 var _goal_label: Label
@@ -90,7 +94,7 @@ func refresh(hovered: Vector2i) -> void:
 	_time_label.text = "%s    %s" % [_colony.planet.display_name, date_text()]
 	_goal_label.text = _goal_text()
 	_storm_label.text = _storm_text()
-	_storm_label.modulate = Color("ff8a6b") if _colony.is_storm() else Color("ffd166")
+	_storm_label.modulate = Color("ff8a6b") if _colony.is_storm() or _colony.is_hot() else Color("ffd166")
 	_alert_button.set_pressed_no_signal(_colony.alert)
 	var info := _describe(hovered)
 	if _tool == 0 and info:
@@ -99,6 +103,11 @@ func refresh(hovered: Vector2i) -> void:
 		_hint_label.text = HINTS[_tool] % [_build_data.display_name, _build_data.size.x, _build_data.size.y]
 	else:
 		_hint_label.text = HINTS[_tool]
+	# En couleur quand le labo n'a plus rien à étudier.
+	var waiting := _colony.lab() != null and _colony.studying == null \
+			and _colony.researched.size() < Colony.TECHS.size()
+	_research_button.modulate = Color("ffd166") if waiting else Color.WHITE
+	_event_button.visible = _colony.event != null
 	_pod_button.visible = _colony.pod != null
 	if _colony.pod:
 		_pod_button.text = "Capsule : %d h d'air (C)" % ceili(_colony.pod.oxygen)
@@ -110,6 +119,7 @@ func refresh(hovered: Vector2i) -> void:
 		card.satiety.value = c.satiety
 		card.energy.value = c.energy
 		card.health.value = c.health
+		card.morale.value = c.morale
 
 
 func date_text() -> String:
@@ -122,6 +132,8 @@ func _storm_text() -> String:
 		return "Tempête : encore %d h" % ceili(_colony.storm_end - _colony.elapsed_hours())
 	if _colony.is_storm_forecast():
 		return "Tempête dans %d h" % ceili(_colony.storm_start - _colony.elapsed_hours())
+	if _colony.is_hot():
+		return "Soleil brûlant : encore %d h" % ceili(Colony.HEAT_END - _colony.hour())
 	return ""
 
 
@@ -132,6 +144,8 @@ func _first_steps() -> String:
 	var wood: int = _colony.stock[&"wood"]
 	if _colony.planet.day_cold_per_hour > 0.0:
 		return "Premiers pas : la coque vous abrite la nuit. De jour, posez un brasero (B) là où l'équipe récolte."
+	if _colony.planet.heat_per_hour > 0.0:
+		return "Premiers pas : le soleil brûle de 11 h à 17 h. Tendez une toile (B) là où l'équipe récolte, ou rentrez (A)."
 	if wood >= 10:
 		return "Premiers pas : construisez un abri avant la nuit. Appuyez sur B, puis choisissez sa place."
 	if _colony.marked.is_empty():
@@ -152,6 +166,8 @@ func _goal_text() -> String:
 		_colony.repaired_count(), _colony.ship.size()]
 	if _colony.planet.day_cold_per_hour > 0.0:
 		return text + "\nLe froid blesse même le jour : un brasero (B) protège ceux qui travaillent autour."
+	if _colony.planet.heat_per_hour > 0.0:
+		return text + "\nLe soleil blesse de 11 h à 17 h, sauf à l'ombre d'une toile (B) ou à l'abri (A)."
 	return text if _colony.is_camp_heated() else text + "\nLes nuits dehors sont glaciales !"
 
 
@@ -172,10 +188,13 @@ func _describe(cell: Vector2i) -> String:
 					else " : récolte dans %d h" % ceili(building.data.grow_hours - building.growth)
 		elif building.data.beds > 0:
 			text += " : %d places" % building.data.beds
+		elif building.data.research_desks > 0:
+			text += " : %s, %d %%" % [_colony.studying.display_name.to_lower(),
+				_colony.research_progress(_colony.studying) * 100] if _colony.studying else " : cliquez pour choisir un sujet"
 		return text if building.integrity >= 100.0 else text + ", solidité %d %%" % ceili(building.integrity)
 	match _colony.features.get(cell, Colony.Feature.NONE):
-		Colony.Feature.TREE: return "Arbre : 3 bois"
-		Colony.Feature.ROCK: return "Rocher : 3 métal"
+		Colony.Feature.TREE: return "Arbre : %d bois" % _colony.yield_of(Colony.Feature.TREE)
+		Colony.Feature.ROCK: return "Rocher : %d métal" % _colony.yield_of(Colony.Feature.ROCK)
 		Colony.Feature.BUSH:
 			if _colony.regrowing.has(cell):
 				return "Buisson vide : repousse dans %d h" % ceili(_colony.regrowing[cell])
@@ -268,6 +287,14 @@ func _build_top_bar() -> void:
 		button_pressed.emit()
 		pod_requested.emit())
 	row.add_child(_pod_button)
+	_event_button = Button.new()
+	_event_button.text = "Événement (N)"
+	_event_button.focus_mode = Control.FOCUS_NONE
+	_event_button.modulate = Color("ffd166")
+	_event_button.pressed.connect(func() -> void:
+		button_pressed.emit()
+		event_requested.emit())
+	row.add_child(_event_button)
 	_storm_label = _add_label(row, 17)
 	_storm_label.size_flags_horizontal = SIZE_EXPAND_FILL
 	_time_label = _add_label(row, 17)
@@ -303,6 +330,13 @@ func _build_bottom_bar() -> void:
 		button_pressed.emit()
 		team_requested.emit())
 	row.add_child(team_button)
+	_research_button = Button.new()
+	_research_button.text = "Recherche (T)"
+	_research_button.focus_mode = Control.FOCUS_NONE
+	_research_button.pressed.connect(func() -> void:
+		button_pressed.emit()
+		research_requested.emit())
+	row.add_child(_research_button)
 	_alert_button = Button.new()
 	_alert_button.text = "À l'abri ! (A)"
 	_alert_button.toggle_mode = true
@@ -378,6 +412,7 @@ func _add_card(colonist: Colonist, color: Color) -> void:
 		satiety = _add_gauge(gauges, GAUGE_COLORS[0]),
 		energy = _add_gauge(gauges, GAUGE_COLORS[1]),
 		health = _add_gauge(gauges, GAUGE_COLORS[2]),
+		morale = _add_gauge(gauges, GAUGE_COLORS[3]),
 	})
 
 

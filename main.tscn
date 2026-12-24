@@ -11,6 +11,8 @@
 [ext_resource type="Script" path="res://view/pod_panel.gd" id="9"]
 [ext_resource type="Script" path="res://view/build_panel.gd" id="10"]
 [ext_resource type="Script" path="res://view/travel_screen.gd" id="11"]
+[ext_resource type="Script" path="res://view/research_panel.gd" id="12"]
+[ext_resource type="Script" path="res://view/event_panel.gd" id="13"]
 
 [node name="Main" type="Node"]
 script = ExtResource("1")
@@ -46,6 +48,12 @@ script = ExtResource("9")
 
 [node name="BuildPanel" type="PanelContainer" parent="UI"]
 script = ExtResource("10")
+
+[node name="ResearchPanel" type="PanelContainer" parent="UI"]
+script = ExtResource("12")
+
+[node name="EventPanel" type="PanelContainer" parent="UI"]
+script = ExtResource("13")
 
 [node name="Travel" type="ColorRect" parent="UI"]
 script = ExtResource("11")

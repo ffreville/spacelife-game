@@ -1,0 +1,57 @@
+[gd_resource type="Resource" script_class="EventData" format=3]
+
+[ext_resource type="Script" path="res://data/event_data.gd" id="1"]
+[ext_resource type="Script" path="res://data/event_choice.gd" id="2"]
+[ext_resource type="Script" path="res://data/event_outcome.gd" id="3"]
+
+[sub_resource type="Resource" id="o1"]
+script = ExtResource("3")
+text = "On partage un repas et des souvenirs de la Terre. Ça fait du bien à tout le monde."
+memory = "une veillée"
+memory_hours = 48
+mood_all = 6
+mood_a = 12
+
+[sub_resource type="Resource" id="c1"]
+script = ExtResource("2")
+label = "Veiller tous ensemble"
+food_cost = 4
+success = SubResource("o1")
+
+[sub_resource type="Resource" id="o2"]
+script = ExtResource("3")
+text = "Contre toute attente, ça marche : {a} retrouve son énergie."
+memory = "un coup de fouet"
+mood_a = 12
+
+[sub_resource type="Resource" id="o3"]
+script = ExtResource("3")
+text = "{a} se renferme encore plus."
+memory = "personne ne m'écoute"
+mood_a = -14
+
+[sub_resource type="Resource" id="c2"]
+script = ExtResource("2")
+label = "Lui dire de se secouer"
+success_chance = 0.4
+success = SubResource("o2")
+failure = SubResource("o3")
+
+[sub_resource type="Resource" id="o4"]
+script = ExtResource("3")
+text = "Il faudra quelques jours à {a} pour remonter la pente."
+memory = "mal du pays"
+mood_a = -6
+
+[sub_resource type="Resource" id="c3"]
+script = ExtResource("2")
+label = "Lui laisser du temps"
+success = SubResource("o4")
+
+[resource]
+script = ExtResource("1")
+id = &"homesick"
+title = "Mal du pays"
+text = "{a} regarde les étoiles et ne parle plus depuis hier."
+cast = 1
+choices = Array[ExtResource("2")]([SubResource("c1"), SubResource("c2"), SubResource("c3")])

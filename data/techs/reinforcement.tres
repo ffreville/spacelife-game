@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="TechData" format=3]
+
+[ext_resource type="Script" path="res://data/tech_data.gd" id="1"]
+[ext_resource type="Resource" path="res://data/techs/tools.tres" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = &"reinforcement"
+display_name = "Structures renforcées"
+description = "Les tempêtes usent les bâtiments deux fois moins."
+branch = "Technique"
+research_hours = 16.0
+requires = ExtResource("2")
+wear_cut = 0.5

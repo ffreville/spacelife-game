@@ -1,0 +1,56 @@
+[gd_resource type="Resource" script_class="EventData" format=3]
+
+[ext_resource type="Script" path="res://data/event_data.gd" id="1"]
+[ext_resource type="Script" path="res://data/event_choice.gd" id="2"]
+[ext_resource type="Script" path="res://data/event_outcome.gd" id="3"]
+
+[sub_resource type="Resource" id="o1"]
+script = ExtResource("3")
+text = "Ils finissent par en rire. L'orage est passé."
+relation = 35.0
+
+[sub_resource type="Resource" id="o2"]
+script = ExtResource("3")
+text = "La discussion tourne mal et chacun campe sur ses positions."
+relation = -10.0
+memory = "médiation ratée"
+mood_a = -5
+mood_b = -5
+
+[sub_resource type="Resource" id="c1"]
+script = ExtResource("2")
+label = "Organiser une discussion"
+success_chance = 0.65
+success = SubResource("o1")
+failure = SubResource("o2")
+
+[sub_resource type="Resource" id="o3"]
+script = ExtResource("3")
+text = "{a} savoure sa victoire. {b} ne dit plus un mot."
+relation = -10.0
+memory = "dispute tranchée"
+mood_a = 10
+mood_b = -12
+
+[sub_resource type="Resource" id="c2"]
+script = ExtResource("2")
+label = "Donner raison à {a}"
+success = SubResource("o3")
+
+[sub_resource type="Resource" id="o4"]
+script = ExtResource("3")
+text = "Le silence retombe, mais la rancune reste."
+relation = -12.0
+
+[sub_resource type="Resource" id="c3"]
+script = ExtResource("2")
+label = "Ne pas s'en mêler"
+success = SubResource("o4")
+
+[resource]
+script = ExtResource("1")
+id = &"quarrel"
+title = "Dispute au camp"
+text = "{a} et {b} en viennent aux cris pour une histoire d'outils mal rangés. Tout le monde vous regarde."
+cast = 2
+choices = Array[ExtResource("2")]([SubResource("c1"), SubResource("c2"), SubResource("c3")])

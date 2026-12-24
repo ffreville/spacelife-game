@@ -10,6 +10,7 @@ const FLASH_SECONDS := 0.5
 const COLONIST_COLORS: Array[Color] = [Color("f2c14e"), Color("5bc0eb"), Color("e87ea1"), Color("9bc53d"),
 	Color("b48ef0"), Color("ff8f5c"), Color("4fd1b5"), Color("d9d9d9")]
 const POD_FALL_SECONDS := 0.9
+const TALK_MSEC := 2200
 
 var colony: Colony
 var preview := Rect2i()
@@ -29,6 +30,8 @@ var _launch_msec := -1
 ## Capsule affichée et instant de son apparition, pour animer sa chute.
 var _pod: RescuePod
 var _pod_msec := 0
+## Bulles en cours : { who, friendly, msec }.
+var _talks: Array[Dictionary] = []
 var _hovered := Vector2i(-1, -1)
 
 @onready var ground: TileMapLayer = $Ground
@@ -56,13 +59,25 @@ func _process(delta: float) -> void:
 func setup(new_colony: Colony) -> void:
 	colony = new_colony
 	_launch_msec = -1
+	_talks.clear()
 	ground.tile_set = _make_ground_tiles(colony.planet.ground_color)
 	ground.clear()
 	_smoke.position = (Vector2(colony.wreck_cell) + Vector2(2.6, 0.7)) * CELL
-	_rain.position = Vector2(colony.planet.map_size.x * CELL / 2.0 + 90, -20)
-	_rain.emission_rect_extents = Vector2(colony.planet.map_size.x * CELL / 2.0 + 110, 10)
-	_snow.position = _rain.position
-	_snow.emission_rect_extents = _rain.emission_rect_extents
+	_snow.position = Vector2(colony.planet.map_size.x * CELL / 2.0 + 90, -20)
+	_snow.emission_rect_extents = Vector2(colony.planet.map_size.x * CELL / 2.0 + 110, 10)
+	_rain.position = _snow.position
+	_rain.emission_rect_extents = _snow.emission_rect_extents
+	var slant := Vector2(-0.3, 1)
+	if colony.planet.arid:  # le sable file à l'horizontale depuis la droite
+		slant = Vector2(-1, 0.12)
+		_rain.position = Vector2(colony.planet.map_size.x * CELL + 40, colony.planet.map_size.y * CELL / 2.0 - 40)
+		_rain.emission_rect_extents = Vector2(20, colony.planet.map_size.y * CELL / 2.0 + 60)
+	_rain.direction = slant
+	_rain.angle_min = -rad_to_deg(slant.angle())
+	_rain.angle_max = _rain.angle_min
+	_rain.lifetime = 1.6 if colony.planet.arid else 0.9
+	_rain.amount = 700 if colony.planet.arid else 320
+	_rain.color = Color(1.0, 0.8, 0.5) if colony.planet.arid else Color.WHITE
 	var half_map := Vector2(colony.planet.map_size * CELL) / 2.0
 	_fireflies.position = half_map
 	_fireflies.emission_rect_extents = half_map - Vector2.ONE * CELL
@@ -129,6 +144,7 @@ func _draw() -> void:
 		_draw_colonist(colony.colonists[i], colonist_color(i))
 	_draw_night()
 	_draw_pod()
+	_draw_talks()
 	if preview.has_area():
 		var area := Rect2(preview.position * CELL, preview.size * CELL).intersection(
 				Rect2(Vector2.ZERO, colony.planet.map_size * CELL))
@@ -139,22 +155,50 @@ func _draw() -> void:
 			_draw_radius(Vector2(preview.position) + Vector2(preview.size - Vector2i.ONE) / 2.0, preview_radius)
 
 
+## Montre une bulle au-dessus de deux colons qui se parlent.
+func show_talk(a: Colonist, b: Colonist, friendly: bool) -> void:
+	for who: Colonist in [a, b]:
+		_talks.append({who = who, friendly = friendly, msec = Time.get_ticks_msec()})
+
+
+func _draw_talks() -> void:
+	var now := Time.get_ticks_msec()
+	_talks = _talks.filter(func(t: Dictionary) -> bool: return now - t.msec < TALK_MSEC and t.who.alive)
+	for talk in _talks:
+		var age: float = (now - talk.msec) / float(TALK_MSEC)
+		var who: Colonist = talk.who
+		var center := (who.previous_position.lerp(who.position, _blend) + Vector2.ONE / 2.0) * CELL
+		center += Vector2(0, -24 - age * 8)
+		var fade := 1.0 - age * age
+		draw_circle(center, 9, Color(1, 1, 1, 0.92 * fade))
+		if talk.friendly:  # un cœur
+			var heart := Color(Color("e0455e"), fade)
+			draw_circle(center + Vector2(-2.3, -1.5), 2.8, heart)
+			draw_circle(center + Vector2(2.3, -1.5), 2.8, heart)
+			draw_colored_polygon(PackedVector2Array([center + Vector2(-4.8, -0.2), center + Vector2(4.8, -0.2),
+				center + Vector2(0, 5.5)]), heart)
+		else:  # un éclair
+			draw_polyline(PackedVector2Array([center + Vector2(2, -6), center + Vector2(-2.5, 0),
+				center + Vector2(2.5, 0), center + Vector2(-2, 6)]), Color(Color("d9822b"), fade), 2.5)
+
+
 func _draw_feature(cell: Vector2i, feature: Colony.Feature) -> void:
 	var center := Vector2(cell * CELL) + Vector2(CELL, CELL) / 2.0
+	var arid := colony.planet.arid
 	match feature:
 		Colony.Feature.TREE:
 			draw_rect(Rect2(center + Vector2(-3, 4), Vector2(6, 11)), Color("6b4a2f"))
 			var sway := Vector2(sin(Time.get_ticks_msec() / 900.0 + cell.x * 0.7 + cell.y * 0.4) * 1.5, 0)
 			if colony.is_storm():
 				sway += Vector2(sin(Time.get_ticks_msec() / 160.0 + cell.x) * 1.5 - 3.0, 0) * colony.storm_strength()
-			draw_circle(center + sway + Vector2(0, -3), 12, Color("2f6b45"))
-			draw_circle(center + sway * 1.5 + Vector2(-3, -6), 6, Color("3f8557"))
+			draw_circle(center + sway + Vector2(0, -3), 10 if arid else 12, Color("7d7a3a") if arid else Color("2f6b45"))
+			draw_circle(center + sway * 1.5 + Vector2(-3, -6), 5 if arid else 6, Color("a09a4c") if arid else Color("3f8557"))
 			if colony.planet.snowy:
 				draw_circle(center + sway * 1.5 + Vector2(-1, -9), 7.5, Color("eef4f8"))
 				draw_circle(center + sway + Vector2(6, -1), 3.5, Color("eef4f8"))
 		Colony.Feature.ROCK:
 			draw_colored_polygon(PackedVector2Array([center + Vector2(-13, 10), center + Vector2(-9, -6),
-				center + Vector2(1, -12), center + Vector2(12, -3), center + Vector2(13, 10)]), Color("7d8597"))
+				center + Vector2(1, -12), center + Vector2(12, -3), center + Vector2(13, 10)]), Color("8a6a5a") if arid else Color("7d8597"))
 			draw_circle(center + Vector2(-2, 1), 3, Color("d9a05b"))
 			draw_circle(center + Vector2(6, 5), 2, Color("d9a05b"))
 			if colony.planet.snowy:
@@ -280,6 +324,10 @@ func _draw_building(building: Building) -> void:
 			&"workshop": _draw_workshop(area, building.data.color)
 			&"lightning_rod": _draw_rod(area)
 			&"brazier": _draw_brazier(area)
+			&"canopy": _draw_canopy(area)
+			&"table": _draw_table(area)
+			&"lab": _draw_lab(area, building.data.color)
+			&"greenhouse": _draw_greenhouse(building)
 			_: _draw_house(area, building.data)
 	if building.data and building.integrity < 100.0:
 		var wear := Rect2(area.position + Vector2(4, -4), Vector2(area.size.x - 8, 5))
@@ -352,6 +400,57 @@ func _draw_brazier(area: Rect2) -> void:
 		foot + Vector2(4, -15)]), Color("ffe08a"))
 
 
+func _draw_canopy(area: Rect2) -> void:
+	var foot := area.position + Vector2(area.size.x / 2, area.size.y)
+	draw_colored_polygon(PackedVector2Array([foot + Vector2(-24, -4), foot + Vector2(24, -4),
+		foot + Vector2(17, 5), foot + Vector2(-17, 5)]), Color(0.1, 0.06, 0.05, 0.35))
+	for side: float in [-18.0, 18.0]:
+		draw_line(foot + Vector2(side, 0), foot + Vector2(side, -24), Color("6b4a2f"), 3.0)
+	draw_colored_polygon(PackedVector2Array([foot + Vector2(-25, -20), foot + Vector2(-14, -34),
+		foot + Vector2(14, -34), foot + Vector2(25, -20)]), Color("e9dcc0"))
+	for x: float in [-9.0, 9.0]:
+		draw_line(foot + Vector2(x * 1.6, -20), foot + Vector2(x * 0.9, -34), Color("c8553d"), 4.0)
+
+
+func _draw_table(area: Rect2) -> void:
+	for y: float in [8.0, 44.0]:
+		draw_rect(Rect2(area.position + Vector2(4, y), Vector2(area.size.x - 8, 7)), Color("5e4527"))
+	var top := Rect2(area.position + Vector2(2, 19), Vector2(area.size.x - 4, 21))
+	draw_rect(top, Color("a87b4a"))
+	draw_rect(top, Color("5e4527"), false, 2.0)
+	for x: float in [13.0, 29.0, 45.0]:
+		draw_circle(area.position + Vector2(x, 29.5), 5, Color("e9e3d5"))
+		draw_circle(area.position + Vector2(x, 29.5), 2.5, Color("d9822b"))
+
+
+func _draw_lab(area: Rect2, color: Color) -> void:
+	var o := area.position
+	draw_rect(Rect2(o + Vector2(0, 20), area.size - Vector2(0, 20)), color)
+	draw_rect(Rect2(o + Vector2(0, 50), Vector2(area.size.x, 8)), color.darkened(0.35))
+	draw_circle(o + Vector2(20, 20), 15, Color("8fb8d8"))  # la coupole
+	draw_rect(Rect2(o + Vector2(3, 20), Vector2(34, 15)), color)
+	draw_line(o + Vector2(20, 16), o + Vector2(33, 2), Color("59616e"), 5.0)
+	draw_rect(Rect2(o + Vector2(8, 32), Vector2(12, 18)), color.darkened(0.6))
+	var busy := colony.researchers().any(func(c: Colonist) -> bool: return c.is_researching())
+	draw_rect(Rect2(o + Vector2(28, 32), Vector2(22, 11)), Color("6ff0e0") if busy else Color("4a5a68"))
+	if colony.studying:
+		var bar := Rect2(o + Vector2(4, -6), Vector2(area.size.x - 8, 5))
+		draw_rect(bar, Color(0, 0, 0, 0.6))
+		draw_rect(Rect2(bar.position, Vector2(bar.size.x * colony.research_progress(colony.studying), 5)), Color("6ff0e0"))
+
+
+func _draw_greenhouse(building: Building) -> void:
+	_draw_field(building)
+	var area := Rect2(building.cell * CELL, building.size * CELL).grow(-2)
+	draw_rect(area, Color(0.7, 0.95, 1.0, 0.22))
+	draw_rect(area, Color("dfeaf0"), false, 3.0)
+	for i in range(1, 4):
+		var x := area.position.x + area.size.x * i / 4.0
+		draw_line(Vector2(x, area.position.y), Vector2(x, area.end.y), Color("dfeaf0"), 1.5)
+	var middle := area.get_center().y
+	draw_line(Vector2(area.position.x, middle), Vector2(area.end.x, middle), Color("dfeaf0"), 2.5)
+
+
 func _draw_radius(cell: Vector2, radius: float) -> void:
 	draw_arc((cell + Vector2.ONE / 2.0) * CELL, radius * CELL, 0, TAU, 64, Color("ffe08a"), 2.0)
 
@@ -362,7 +461,7 @@ func _draw_colonist(c: Colonist, color: Color) -> void:
 	if not c.alive:
 		draw_line(center + Vector2(0, -9), center + Vector2(0, 9), Color.WHITE_SMOKE, 3.0)
 		draw_line(center + Vector2(-6, -3), center + Vector2(6, -3), Color.WHITE_SMOKE, 3.0)
-	elif c.in_ship and c.is_sleeping():
+	elif c.in_ship and c.is_sleeping() or c.is_researching():
 		return  # à l'intérieur
 	elif c.is_sleeping():
 		draw_circle(center, 7, color.darkened(0.25))
@@ -371,6 +470,9 @@ func _draw_colonist(c: Colonist, color: Color) -> void:
 		draw_circle(center + Vector2(0, 4), 9, Color(0.1, 0.1, 0.12))
 		draw_circle(center + Vector2(0, 4), 7.5, color)
 		draw_circle(center + Vector2(0, -6), 5.5, Color("f0d0b0"))
+		if c.sulk_hours > 0:  # un petit nuage noir
+			for offset: Vector2 in [Vector2(-6, -20), Vector2(0, -23), Vector2(6, -20)]:
+				draw_circle(center + offset, 5, Color("3a3f49"))
 		if c.carried_amount > 0:
 			var item_colors := {&"wood": Color("8a5a35"), &"metal": Color("d9a05b"), &"food": Color("e0455e")}
 			draw_rect(Rect2(center + Vector2(5, -1), Vector2(9, 9)), item_colors[c.carried_kind])
@@ -388,7 +490,12 @@ func _draw_night() -> void:
 	# Teinte orangée, maximale au milieu de l'aube et du crépuscule.
 	draw_rect(map, Color(1.0, 0.45, 0.15, dark * (1.0 - dark) * 0.7))
 	draw_rect(map, Color(colony.planet.night_color, dark * 0.55))
-	draw_rect(map, Color(0.12, 0.16, 0.22, colony.storm_strength() * 0.45))
+	var storm := Color(0.45, 0.28, 0.14) if colony.planet.arid else Color(0.12, 0.16, 0.22)
+	draw_rect(map, Color(storm, colony.storm_strength() * 0.45))
+	if colony.planet.heat_per_hour > 0.0:  # lumière blanche au plus chaud de la journée
+		var hour := colony.hour()
+		var glare := smoothstep(10.5, 12.0, hour) * (1.0 - smoothstep(16.0, 17.5, hour))
+		draw_rect(map, Color(1.0, 0.86, 0.55, glare * 0.16))
 	draw_rect(map, Color(0.85, 0.9, 1.0, _flash * _flash * 0.22))
 	if dark <= 0.0:
 		return

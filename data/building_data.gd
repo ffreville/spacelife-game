@@ -20,14 +20,27 @@ extends Resource
 ## Culture : nourriture par récolte et heures de pousse (0 : ce n'est pas un champ).
 @export var harvest_food := 0
 @export var grow_hours := 0.0
+## Culture à l'abri : ni le climat ni les tempêtes ne la ralentissent.
+@export var enclosed := false
+## Postes de recherche.
+@export var research_desks := 0
 ## Gain de vitesse de travail pour toute la colonie.
 @export var tool_bonus := 0.0
 ## Rayon, en cases, dans lequel les dégâts de tempête sont réduits.
 @export var protection_radius := 0.0
 ## Rayon, en cases, dans lequel il ne fait plus froid.
 @export var heat_radius := 0.0
+## Rayon, en cases, à l'ombre.
+@export var shade_radius := 0.0
+## Moral gagné en mangeant ici plutôt que près de l'épave.
+@export var meal_mood := 0
 @export var color := Color.WHITE
 @export var upgrade_to: BuildingData
+
+
+## Rayon à montrer au moment de choisir la place.
+func effect_radius() -> float:
+	return maxf(protection_radius, maxf(heat_radius, shade_radius))
 
 
 func cost_text() -> String:

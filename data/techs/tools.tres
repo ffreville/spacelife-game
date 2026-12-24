@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="TechData" format=3]
+
+[ext_resource type="Script" path="res://data/tech_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"tools"
+display_name = "Outils précis"
+description = "Une unité de plus par arbre et par rocher."
+branch = "Technique"
+research_hours = 12.0
+yield_bonus = 1.0

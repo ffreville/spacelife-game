@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="TechData" format=3]
+
+[ext_resource type="Script" path="res://data/tech_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"medicine"
+display_name = "Médecine"
+description = "Les blessures guérissent trois fois plus vite."
+branch = "Survie"
+research_hours = 10.0
+heal_bonus = 1.0

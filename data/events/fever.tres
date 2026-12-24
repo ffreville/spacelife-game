@@ -1,0 +1,36 @@
+[gd_resource type="Resource" script_class="EventData" format=3]
+
+[ext_resource type="Script" path="res://data/event_data.gd" id="1"]
+[ext_resource type="Script" path="res://data/event_choice.gd" id="2"]
+[ext_resource type="Script" path="res://data/event_outcome.gd" id="3"]
+
+[sub_resource type="Resource" id="o1"]
+script = ExtResource("3")
+text = "Les bouillons font effet : {a} s'en tire avec une petite faiblesse."
+health = -5
+memory = "on a pris soin de moi"
+mood_a = 8
+
+[sub_resource type="Resource" id="c1"]
+script = ExtResource("2")
+label = "Préparer des bouillons"
+food_cost = 5
+success = SubResource("o1")
+
+[sub_resource type="Resource" id="o2"]
+script = ExtResource("3")
+text = "La fièvre tombe toute seule, mais {a} en sort très affaibli·e."
+health = -25
+
+[sub_resource type="Resource" id="c2"]
+script = ExtResource("2")
+label = "Laisser passer la fièvre"
+success = SubResource("o2")
+
+[resource]
+script = ExtResource("1")
+id = &"fever"
+title = "Forte fièvre"
+text = "{a} grelotte malgré le soleil et tient à peine debout."
+cast = 1
+choices = Array[ExtResource("2")]([SubResource("c1"), SubResource("c2")])

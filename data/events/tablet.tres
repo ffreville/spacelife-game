@@ -1,0 +1,45 @@
+[gd_resource type="Resource" script_class="EventData" format=3]
+
+[ext_resource type="Script" path="res://data/event_data.gd" id="1"]
+[ext_resource type="Script" path="res://data/event_choice.gd" id="2"]
+[ext_resource type="Script" path="res://data/event_outcome.gd" id="3"]
+
+[sub_resource type="Resource" id="o1"]
+script = ExtResource("3")
+text = "Les symboles donnent des idées : la recherche avance d'un coup."
+research_hours = 6.0
+
+[sub_resource type="Resource" id="c1"]
+script = ExtResource("2")
+label = "L'étudier au labo"
+success = SubResource("o1")
+
+[sub_resource type="Resource" id="o2"]
+script = ExtResource("3")
+text = "L'alliage donne 12 unités d'un excellent métal."
+metal = 12
+
+[sub_resource type="Resource" id="c2"]
+script = ExtResource("2")
+label = "La fondre"
+success = SubResource("o2")
+
+[sub_resource type="Resource" id="o3"]
+script = ExtResource("3")
+text = "Elle trône désormais au milieu du camp."
+memory = "une belle découverte"
+mood_all = 3
+
+[sub_resource type="Resource" id="c3"]
+script = ExtResource("2")
+label = "La garder en souvenir"
+success = SubResource("o3")
+
+[resource]
+script = ExtResource("1")
+id = &"tablet"
+title = "Tablette gravée"
+text = "En creusant, {a} met au jour une tablette couverte de symboles, faite d'un alliage inconnu."
+cast = 1
+needs_study = true
+choices = Array[ExtResource("2")]([SubResource("c1"), SubResource("c2"), SubResource("c3")])

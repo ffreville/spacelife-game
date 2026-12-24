@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="TechData" format=3]
+
+[ext_resource type="Script" path="res://data/tech_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"preserves"
+display_name = "Conserves"
+description = "Chaque ration nourrit 25 % de plus."
+branch = "Nourriture"
+research_hours = 10.0
+meal_bonus = 10.0

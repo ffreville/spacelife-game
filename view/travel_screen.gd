@@ -53,7 +53,7 @@ func _ready() -> void:
 
 func open(colony: Colony) -> void:
 	_colony = colony
-	_cargo = Colony.default_cargo(colony.stock)
+	_cargo = Colony.default_cargo(colony.stock, colony.hold_capacity())
 	var alive := colony.alive_count()
 	_summary.text = "%s à bord. L'atterrissage sera rude : seule la coque tiendra." % (
 			"%d personnes" % alive if alive > 1 else "Une personne")
@@ -72,7 +72,7 @@ func open(colony: Colony) -> void:
 
 func _refresh() -> void:
 	var room := _room()
-	_hold.text = "Soute : %d / %d" % [Colony.HOLD_CAPACITY - room, Colony.HOLD_CAPACITY]
+	_hold.text = "Soute : %d / %d" % [_colony.hold_capacity() - room, _colony.hold_capacity()]
 	for kind in _rows:
 		_rows[kind].amount.text = "%d  (sur %d)" % [_cargo[kind], _colony.stock[kind]]
 		_rows[kind].less.disabled = _cargo[kind] == 0
@@ -81,7 +81,7 @@ func _refresh() -> void:
 
 
 func _room() -> int:
-	return Colony.HOLD_CAPACITY - _cargo[&"food"] - _cargo[&"wood"] - _cargo[&"metal"]
+	return _colony.hold_capacity() - _cargo[&"food"] - _cargo[&"wood"] - _cargo[&"metal"]
 
 
 func _change(kind: StringName, amount: int) -> void:
