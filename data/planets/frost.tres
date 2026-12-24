@@ -22,3 +22,6 @@ storm_harm_per_hour = 2.5
 snowy = true
 ground_color = Color(0.56, 0.64, 0.69, 1)
 night_color = Color(0.03, 0.08, 0.24, 1)
+fragment_id = &"crystal"
+fragment_name = "Cristal émetteur"
+dig_hours = 20.0

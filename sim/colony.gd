@@ -3,7 +3,7 @@ extends RefCounted
 ## Toute la simulation, sans aucun affichage. Avance par pas fixes via [method tick].
 
 signal logged(text: String)
-## [param ending] vaut "departure", "settled" ou "lost".
+## [param ending] vaut "departure", "settled", "beacon" ou "lost".
 signal ended(ending: StringName)
 ## Quelque chose d'audible vient de se produire (nom d'un son de sound_board.gd).
 signal sounded(kind: StringName)
@@ -26,6 +26,7 @@ const BUILDINGS: Array[BuildingData] = [
 	preload("res://data/buildings/table.tres"),
 	preload("res://data/buildings/lab.tres"),
 	preload("res://data/buildings/greenhouse.tres"),
+	preload("res://data/buildings/beacon.tres"),
 ]
 const EVENTS: Array[EventData] = [
 	preload("res://data/events/trader.tres"),
@@ -106,6 +107,8 @@ const MEAL := 40.0
 
 const GATHER_HOURS := 1.2
 const RESCUE_HOURS := 1.0
+const RUIN_SIZE := Vector2i(2, 2)
+const MAX_DIGGERS := 3
 ## Écart de résistance au-delà duquel on laisse son lit.
 const BED_SWAP_MARGIN := 20.0
 ## Distance minimale entre l'épave et une capsule ou un jeune arbre, en cases.
@@ -170,6 +173,12 @@ var event_deadline := 0.0
 var next_event_hour := 0.0
 ## Événements déjà vus, pour ne pas les répéter avant d'avoir fait le tour.
 var seen_events: Array[StringName] = []
+## Coin de la ruine à fouiller ; (-1, -1) si le fragment de cette planète a été trouvé lors d'un passage précédent.
+var ruin_cell := Vector2i(-1, -1)
+var dig_ordered := false
+var dig_done := 0.0
+## Fragments de balise retrouvés depuis le début de la partie.
+var fragments: Array[StringName] = []
 ## Combientième planète de cette partie, et jours passés sur les précédentes.
 var journey := 1
 var past_days := 0
@@ -202,6 +211,7 @@ func _init(p_planet: PlanetData, map_seed: int) -> void:
 	_generate(map_seed)
 	_schedule_storm(planet.first_storm_hour * _rng.randf_range(0.9, 1.1))
 	next_pod_hour = planet.first_pod_hour * _rng.randf_range(0.9, 1.1)
+	_place_ruin(map_seed + 3000)
 
 
 # --- Voyage ---
@@ -231,6 +241,9 @@ func travel_to(destination: PlanetData, cargo: Dictionary[StringName, int], map_
 	next.research_done = research_done.duplicate()
 	next.studying = studying
 	next.seen_events = seen_events.duplicate()
+	next.fragments = fragments.duplicate()
+	if next.has_fragment():
+		next.ruin_cell = Vector2i(-1, -1)
 	next.ship[0].condition = ShipSection.Condition.REPAIRED
 	next.colonists.clear()
 	var spots := next._wreck_surroundings()
@@ -299,6 +312,8 @@ func tick() -> void:
 	for colonist in colonists:
 		if colonist.alive:
 			_tick_colonist(colonist)
+	if finished:  # la balise vient d'être achevée
+		return
 	if alive_count() == 0:
 		_finish(&"lost")
 	elif has_settled():
@@ -511,6 +526,84 @@ func _table() -> Building:
 		if building.data and building.data.meal_mood > 0:
 			return building
 	return null
+
+
+# --- Balise ---
+
+func has_fragment() -> bool:
+	return planet.fragment_id in fragments
+
+
+func has_all_fragments() -> bool:
+	return PLANETS.all(func(p: PlanetData) -> bool: return p.fragment_id in fragments)
+
+
+func ruin_area() -> Rect2i:
+	return Rect2i(ruin_cell, RUIN_SIZE) if ruin_cell.x >= 0 else Rect2i()
+
+
+func can_dig() -> bool:
+	return ruin_cell.x >= 0 and not has_fragment()
+
+
+## Ordonne ou suspend les fouilles ; le travail fait n'est pas perdu.
+func toggle_dig() -> void:
+	dig_ordered = can_dig() and not dig_ordered
+
+
+func dig_progress() -> float:
+	return 1.0 if has_fragment() else dig_done / planet.dig_hours
+
+
+func beacon() -> Building:
+	for building in buildings:
+		if (building.target if building.target else building.data).is_beacon:
+			return building
+	return null
+
+
+## Cherche une place libre et accessible, assez loin de l'épave.
+func _place_ruin(ruin_seed: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = ruin_seed
+	var spots: Array[Vector2i] = []
+	for y in range(1, planet.map_size.y - RUIN_SIZE.y):
+		for x in range(1, planet.map_size.x - RUIN_SIZE.x):
+			var cell := Vector2i(x, y)
+			if cell.distance_to(wreck_cell + WRECK_SIZE / 2) >= WILD_MIN_DISTANCE + 2.0 and _is_free(Rect2i(cell, RUIN_SIZE)):
+				spots.append(cell)
+	while not spots.is_empty():
+		var spot: Vector2i = spots.pop_at(rng.randi() % spots.size())
+		if not _grid.get_id_path(_wreck_surroundings()[0], spot).is_empty():
+			ruin_cell = spot
+			return
+
+
+func _choose_digging(c: Colonist) -> bool:
+	var team := colonists.filter(func(other: Colonist) -> bool: return other.task == Colonist.Task.DIG).size()
+	if not dig_ordered or not can_dig() or team >= MAX_DIGGERS:
+		return false
+	var offset := colonists.find(c) % 4
+	return _go(c, Colonist.Task.DIG, [ruin_cell + Vector2i(offset % 2, offset / 2)])
+
+
+func _dig(c: Colonist) -> void:
+	if not dig_ordered or not can_dig():
+		c.clear_task()
+		return
+	var speed := _work_speed(c, Colonist.Work.MINING)
+	_strike(c, &"mine", speed)
+	dig_done += _hours_per_tick * speed
+	if dig_done < planet.dig_hours:
+		return
+	dig_ordered = false
+	fragments.append(planet.fragment_id)
+	logged.emit("Fragment retrouvé : %s (%d / %d) !" % [planet.fragment_name.to_lower(), fragments.size(), PLANETS.size()])
+	for other in colonists:
+		if other.alive:
+			other.remember("un fragment retrouvé", 10, 48)
+	sounded.emit(&"discovery")
+	c.clear_task()
 
 
 # --- Événements ---
@@ -766,7 +859,7 @@ func _drop_pod() -> void:
 func _find_wild_cell() -> Vector2i:
 	for attempt in 60:
 		var cell := Vector2i(_rng.randi_range(1, planet.map_size.x - 2), _rng.randi_range(1, planet.map_size.y - 2))
-		var occupied := features.has(cell) or building_at(cell) != null or (pod and pod.cell == cell) \
+		var occupied := features.has(cell) or ruin_area().has_point(cell) or building_at(cell) != null or (pod and pod.cell == cell) \
 				or colonists.any(func(c: Colonist) -> bool: return c.cell() == cell or cell in c.path)
 		if not occupied \
 				and cell.distance_to(wreck_cell + WRECK_SIZE / 2) >= WILD_MIN_DISTANCE \
@@ -924,6 +1017,8 @@ func house_beds() -> int:
 
 
 func has_settled() -> bool:
+	if beacon() != null:  # une balise en chantier : l'histoire n'est pas finie
+		return false
 	return is_ship_gone() and house_beds() >= alive_count() and stock[&"food"] >= settle_food()
 
 
@@ -1003,9 +1098,15 @@ func can_afford(data: BuildingData) -> bool:
 
 
 func is_area_free(data: BuildingData, origin: Vector2i) -> bool:
-	for y in data.size.y:
-		for x in data.size.x:
-			var cell := origin + Vector2i(x, y)
+	return _is_free(Rect2i(origin, data.size))
+
+
+func _is_free(area: Rect2i) -> bool:
+	if area.intersects(ruin_area()):
+		return false
+	for y in range(area.position.y, area.end.y):
+		for x in range(area.position.x, area.end.x):
+			var cell := Vector2i(x, y)
 			if not in_bounds(cell) or features.has(cell) or building_at(cell) or (pod and pod.cell == cell):
 				return false
 	return true
@@ -1017,7 +1118,7 @@ func is_already_built(data: BuildingData) -> bool:
 
 
 func place(data: BuildingData, origin: Vector2i) -> bool:
-	if missing_tech(data) or is_already_built(data) or not can_afford(data) or not is_area_free(data, origin):
+	if (data.is_beacon and not has_all_fragments()) or missing_tech(data) or is_already_built(data) or not can_afford(data) or not is_area_free(data, origin):
 		return false
 	var building := Building.new()
 	building.cell = origin
@@ -1170,9 +1271,16 @@ func _choose_task(c: Colonist) -> void:
 		return other.alive and other.priorities[Colonist.Work.BUILDING] == Colonist.Priority.HIGH)
 	if no_builder and c.priorities[Colonist.Work.BUILDING] == Colonist.Priority.NORMAL and _choose_construction(c):
 		return
+	# De même pour les fouilles, si personne n'a la mine en priorité.
+	var no_miner := not colonists.any(func(other: Colonist) -> bool:
+		return other.alive and other.priorities[Colonist.Work.MINING] == Colonist.Priority.HIGH)
+	if no_miner and c.priorities[Colonist.Work.MINING] == Colonist.Priority.NORMAL and _choose_digging(c):
+		return
 	for level: int in [Colonist.Priority.HIGH, Colonist.Priority.NORMAL]:
 		if c.priorities[Colonist.Work.BUILDING] == level \
 				and (_choose_construction(c) or _choose_mending(c) or _choose_ship_work(c)):
+			return
+		if c.priorities[Colonist.Work.MINING] == level and _choose_digging(c):
 			return
 		if _choose_gathering(c, level):
 			return
@@ -1273,6 +1381,7 @@ func _perform(c: Colonist) -> void:
 		Colonist.Task.RESCUE: _rescue(c)
 		Colonist.Task.HARVEST: _harvest(c)
 		Colonist.Task.RESEARCH: _research(c)
+		Colonist.Task.DIG: _dig(c)
 		Colonist.Task.EAT: _eat(c)
 		Colonist.Task.SLEEP:
 			if not is_night() and c.energy >= 80.0 \
@@ -1367,6 +1476,8 @@ func _build(c: Colonist) -> void:
 		logged.emit("%s : construction terminée." % building.data.display_name)
 		c.clear_task()
 		sounded.emit(&"built")
+		if building.data.is_beacon:
+			_finish(&"beacon")
 
 
 func _mend(c: Colonist) -> void:
@@ -1485,6 +1596,10 @@ func to_state() -> Dictionary:
 		event_deadline = event_deadline,
 		next_event_hour = next_event_hour,
 		seen_events = seen_events.duplicate(),
+		ruin_cell = ruin_cell,
+		dig_ordered = dig_ordered,
+		dig_done = dig_done,
+		fragments = fragments.duplicate(),
 		stock = stock.duplicate(),
 		researched = researched.duplicate(),
 		research_done = research_done.duplicate(),
@@ -1534,6 +1649,14 @@ static func from_state(state: Dictionary) -> Colony:
 		colony.ship[i].restore(ship_states[i])
 	for building_state: Dictionary in state.buildings:
 		colony.buildings.append(Building.from_state(building_state, find_building_data))
+	colony.fragments.assign(state.get("fragments", []))
+	colony.dig_ordered = state.get("dig_ordered", false)
+	colony.dig_done = state.get("dig_done", 0.0)
+	colony.ruin_cell = Vector2i(-1, -1)
+	if state.has("ruin_cell"):
+		colony.ruin_cell = state.ruin_cell
+	else:  # sauvegarde d'avant la balise
+		colony._place_ruin(colony.ticks)
 	colony.colonists.clear()
 	for colonist_state: Dictionary in state.colonists:
 		colony.colonists.append(Colonist.from_state(colonist_state, colony.buildings))

@@ -109,7 +109,8 @@ func _add_planet(planet: PlanetData, group: ButtonGroup) -> void:
 	for state: String in ["pressed", "hover_pressed"]:
 		button.add_theme_stylebox_override(state, chosen)
 	var text := _add_label(row, 14, Color("c9d2df"))
-	text.text = planet.description
+	text.text = "%s %s" % [planet.description, "Son fragment est déjà retrouvé." if planet.fragment_id in _colony.fragments
+			else "Un fragment de balise y dort."]
 	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	text.size_flags_horizontal = SIZE_EXPAND_FILL
 	if _destination == null:

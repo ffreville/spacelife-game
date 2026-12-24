@@ -11,6 +11,7 @@ signal team_requested
 signal pod_requested
 signal research_requested
 signal event_requested
+signal beacon_requested
 ## N'importe quel bouton de la barre a été cliqué.
 signal button_pressed
 
@@ -44,6 +45,7 @@ var _alert_button: Button
 var _pod_button: Button
 var _research_button: Button
 var _event_button: Button
+var _beacon_button: Button
 var _hint_label: Label
 var _log_label: Label
 var _goal_label: Label
@@ -92,7 +94,7 @@ func refresh(hovered: Vector2i) -> void:
 	_stock_label.text = "Bois  %d      Métal  %d      Nourriture  %d" % [
 		_colony.stock[&"wood"], _colony.stock[&"metal"], _colony.stock[&"food"]]
 	_time_label.text = "%s    %s" % [_colony.planet.display_name, date_text()]
-	_goal_label.text = _goal_text()
+	_goal_label.text = _goal_text() + _beacon_goal()
 	_storm_label.text = _storm_text()
 	_storm_label.modulate = Color("ff8a6b") if _colony.is_storm() or _colony.is_hot() else Color("ffd166")
 	_alert_button.set_pressed_no_signal(_colony.alert)
@@ -107,6 +109,8 @@ func refresh(hovered: Vector2i) -> void:
 	var waiting := _colony.lab() != null and _colony.studying == null \
 			and _colony.researched.size() < Colony.TECHS.size()
 	_research_button.modulate = Color("ffd166") if waiting else Color.WHITE
+	# En couleur quand il ne manque plus que de la bâtir.
+	_beacon_button.modulate = Color("6ff0e0") if _colony.has_all_fragments() and _colony.beacon() == null else Color.WHITE
 	_event_button.visible = _colony.event != null
 	_pod_button.visible = _colony.pod != null
 	if _colony.pod:
@@ -171,6 +175,19 @@ func _goal_text() -> String:
 	return text if _colony.is_camp_heated() else text + "\nLes nuits dehors sont glaciales !"
 
 
+## Rappel du but à long terme, une fois les premiers pas passés.
+func _beacon_goal() -> String:
+	if _first_steps():
+		return ""
+	if _colony.beacon():
+		return "\nLa balise est allumée !" if _colony.finished else "\nLa balise est en chantier."
+	if _colony.has_all_fragments():
+		return "\nLes trois fragments sont réunis : dressez la balise (F) !"
+	if _colony.can_dig():
+		return "\nUne ruine à fouiller (F) : %d / %d fragments." % [_colony.fragments.size(), Colony.PLANETS.size()]
+	return ""
+
+
 func _describe(cell: Vector2i) -> String:
 	for c in _colony.colonists:
 		if c.alive and c.cell() == cell:
@@ -192,6 +209,9 @@ func _describe(cell: Vector2i) -> String:
 			text += " : %s, %d %%" % [_colony.studying.display_name.to_lower(),
 				_colony.research_progress(_colony.studying) * 100] if _colony.studying else " : cliquez pour choisir un sujet"
 		return text if building.integrity >= 100.0 else text + ", solidité %d %%" % ceili(building.integrity)
+	if _colony.ruin_area().has_point(cell):
+		return "Ruine : fouilles à %d %%, cliquez pour les diriger" % (_colony.dig_progress() * 100) if _colony.can_dig() \
+				else "Ruine : le fragment a été retrouvé"
 	match _colony.features.get(cell, Colony.Feature.NONE):
 		Colony.Feature.TREE: return "Arbre : %d bois" % _colony.yield_of(Colony.Feature.TREE)
 		Colony.Feature.ROCK: return "Rocher : %d métal" % _colony.yield_of(Colony.Feature.ROCK)
@@ -215,6 +235,9 @@ func show_end() -> void:
 		&"settled":
 			_end_title.text = "Une colonie est née !"
 			_end_text.text = "%s, chez soi sur %s, au jour %d.%s" % [people, _colony.planet.display_name, _colony.day(), stage]
+		&"beacon":
+			_end_title.text = "La balise s'illumine !"
+			_end_text.text = "Quelque part, on a répondu. %s, au jour %d sur %s.%s" % [people, _colony.day(), _colony.planet.display_name, stage]
 		_:
 			_end_title.text = "Colonie perdue"
 			_end_text.text = "Plus personne n'est en vie sur %s, au jour %d.%s" % [_colony.planet.display_name, _colony.day(), stage]
@@ -337,6 +360,13 @@ func _build_bottom_bar() -> void:
 		button_pressed.emit()
 		research_requested.emit())
 	row.add_child(_research_button)
+	_beacon_button = Button.new()
+	_beacon_button.text = "Balise (F)"
+	_beacon_button.focus_mode = Control.FOCUS_NONE
+	_beacon_button.pressed.connect(func() -> void:
+		button_pressed.emit()
+		beacon_requested.emit())
+	row.add_child(_beacon_button)
 	_alert_button = Button.new()
 	_alert_button.text = "À l'abri ! (A)"
 	_alert_button.toggle_mode = true

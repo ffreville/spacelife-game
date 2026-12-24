@@ -7,6 +7,8 @@ const SPEEDS: Array[float] = [0.0, 1.0, 2.0, 4.0]
 const MAX_TICKS_PER_FRAME := 20
 ## Durée du décollage avant l'écran de fin.
 const LAUNCH_SECONDS := 4.0
+## Durée du signal de la balise avant l'écran de fin.
+const BEAM_SECONDS := 5.0
 const AUTOSAVE_SECONDS := 20.0
 
 @export var planet: PlanetData
@@ -32,7 +34,9 @@ var _drag_start := Vector2i(-1, -1)
 @onready var build_panel: FloatingPanel = $UI/BuildPanel
 @onready var research_panel: FloatingPanel = $UI/ResearchPanel
 @onready var event_panel: FloatingPanel = $UI/EventPanel
-@onready var panels: Array[FloatingPanel] = [ship_panel, team_panel, pod_panel, build_panel, research_panel, event_panel]
+@onready var beacon_panel: FloatingPanel = $UI/BeaconPanel
+@onready var panels: Array[FloatingPanel] = [ship_panel, team_panel, pod_panel, build_panel, research_panel,
+	event_panel, beacon_panel]
 @onready var travel: ColorRect = $UI/Travel
 @onready var menu: ColorRect = $UI/Menu
 @onready var sound: Node = $Sound
@@ -53,6 +57,9 @@ func _ready() -> void:
 	hud.event_requested.connect(toggle_panel.bind(event_panel))
 	event_panel.answered.connect(sound.play.bind(&"place"))
 	event_panel.visibility_changed.connect(_on_event_panel_toggled)
+	hud.beacon_requested.connect(toggle_panel.bind(beacon_panel))
+	beacon_panel.dig_toggled.connect(_on_dig_toggled)
+	beacon_panel.building_chosen.connect(_on_building_chosen)
 	hud.research_requested.connect(toggle_panel.bind(research_panel))
 	research_panel.study_chosen.connect(_on_study_chosen)
 	pod_panel.rescue_toggled.connect(_on_rescue_toggled)
@@ -141,6 +148,8 @@ func _on_ended(ending: StringName) -> void:
 		return
 	SaveGame.erase()
 	sound.play(&"defeat" if ending == &"lost" else &"victory")
+	if ending == &"beacon":
+		await get_tree().create_timer(BEAM_SECONDS).timeout
 	hud.show_end()
 
 
@@ -158,6 +167,11 @@ func _close_panels() -> bool:
 	for panel in panels:
 		panel.hide()
 	return was_open
+
+
+func _on_dig_toggled() -> void:
+	colony.toggle_dig()
+	sound.play(&"place")
 
 
 func _on_rescue_toggled() -> void:
@@ -327,6 +341,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_E: toggle_panel(team_panel)
 			KEY_T: toggle_panel(research_panel)
 			KEY_N: toggle_panel(event_panel)
+			KEY_F: toggle_panel(beacon_panel)
 			KEY_C: toggle_panel(pod_panel)
 
 
@@ -345,6 +360,8 @@ func _on_click(cell: Vector2i, pressed: bool) -> void:
 				toggle_panel(pod_panel)
 			elif colony.lab() and colony.building_at(cell) == colony.lab():
 				toggle_panel(research_panel)
+			elif colony.ruin_area().has_point(cell) or (colony.beacon() and colony.building_at(cell) == colony.beacon()):
+				toggle_panel(beacon_panel)
 		elif tool == Tool.BUILD:
 			if colony.place(build_data, cell):
 				sound.play(&"place")

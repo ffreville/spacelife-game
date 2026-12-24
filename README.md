@@ -6,7 +6,8 @@ Jeu de gestion de colonie en 2D : survivre au crash, bâtir, puis repartir. Godo
 
 ## But du jeu
 
-Deux fins possibles : réparer les trois parties du vaisseau et décoller, ou le démonter
+Trois fins possibles. La plus longue : fouiller une ruine sur chacune des trois planètes, réunir
+les fragments d'une ancienne balise et la rebâtir. Les plus courtes : réparer les trois parties du vaisseau et décoller, ou le démonter
 entièrement et fonder une colonie (une maison pour tous et assez de nourriture en réserve).
 
 Après un décollage, on peut s'arrêter là ou continuer sur une autre planète avec son équipage
@@ -61,6 +62,7 @@ Chaque push sur `main` lance les tests, puis publie la version web sur GitHub Pa
 | Panneau de l'équipe (priorités) | E |
 | Recherche | T, ou clic sur le labo |
 | Événement en attente | N |
+| Fouilles et balise | F, ou clic sur la ruine |
 | Capsule de survie | C, ou clic sur la capsule |
 | Observer | Échap ou clic droit |
 | Menu, volumes | Échap une seconde fois |

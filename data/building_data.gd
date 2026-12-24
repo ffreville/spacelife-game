@@ -24,6 +24,8 @@ extends Resource
 @export var enclosed := false
 ## Postes de recherche.
 @export var research_desks := 0
+## Demande tous les fragments, et termine l'aventure une fois construite.
+@export var is_beacon := false
 ## Gain de vitesse de travail pour toute la colonie.
 @export var tool_bonus := 0.0
 ## Rayon, en cases, dans lequel les dégâts de tempête sont réduits.

@@ -32,6 +32,8 @@ var _pod: RescuePod
 var _pod_msec := 0
 ## Bulles en cours : { who, friendly, msec }.
 var _talks: Array[Dictionary] = []
+## Instant où la balise s'est allumée (-1 : éteinte).
+var _beam_msec := -1
 var _hovered := Vector2i(-1, -1)
 
 @onready var ground: TileMapLayer = $Ground
@@ -59,6 +61,7 @@ func _process(delta: float) -> void:
 func setup(new_colony: Colony) -> void:
 	colony = new_colony
 	_launch_msec = -1
+	_beam_msec = -1
 	_talks.clear()
 	ground.tile_set = _make_ground_tiles(colony.planet.ground_color)
 	ground.clear()
@@ -131,6 +134,7 @@ func _make_ground_tiles(color: Color) -> TileSet:
 func _draw() -> void:
 	if colony == null:
 		return
+	_draw_ruin()
 	for building in colony.buildings:
 		_draw_building(building)
 	for cell in colony.features:
@@ -144,6 +148,7 @@ func _draw() -> void:
 		_draw_colonist(colony.colonists[i], colonist_color(i))
 	_draw_night()
 	_draw_pod()
+	_draw_beam()
 	_draw_talks()
 	if preview.has_area():
 		var area := Rect2(preview.position * CELL, preview.size * CELL).intersection(
@@ -328,6 +333,7 @@ func _draw_building(building: Building) -> void:
 			&"table": _draw_table(area)
 			&"lab": _draw_lab(area, building.data.color)
 			&"greenhouse": _draw_greenhouse(building)
+			&"beacon": _draw_beacon(area)
 			_: _draw_house(area, building.data)
 	if building.data and building.integrity < 100.0:
 		var wear := Rect2(area.position + Vector2(4, -4), Vector2(area.size.x - 8, 5))
@@ -449,6 +455,56 @@ func _draw_greenhouse(building: Building) -> void:
 		draw_line(Vector2(x, area.position.y), Vector2(x, area.end.y), Color("dfeaf0"), 1.5)
 	var middle := area.get_center().y
 	draw_line(Vector2(area.position.x, middle), Vector2(area.end.x, middle), Color("dfeaf0"), 2.5)
+
+
+## Quelques colonnes brisées ; une lueur tant que le fragment est enfoui.
+func _draw_ruin() -> void:
+	if colony.ruin_cell.x < 0:
+		return
+	var area := Rect2(colony.ruin_area().position * CELL, colony.ruin_area().size * CELL).grow(-3)
+	var o := area.position
+	var stone := Color("a39d92") if colony.planet.arid else Color("8791a3")
+	draw_rect(area, stone.darkened(0.55))
+	draw_rect(area.grow(-4), stone.darkened(0.4))
+	draw_circle(area.get_center(), 13, stone.darkened(0.7))
+	if colony.can_dig():
+		var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() / 500.0)
+		draw_circle(area.get_center(), 6 + pulse * 2.0, Color(Color("6ff0e0"), 0.35 + 0.35 * pulse))
+		draw_circle(area.get_center(), 3, Color("d8fffa"))
+	for column: Vector3 in [Vector3(3, 4, 20), Vector3(44, 0, 13), Vector3(2, 40, 11), Vector3(45, 34, 20)]:
+		draw_rect(Rect2(o + Vector2(column.x, column.y), Vector2(10, column.z)), stone)
+		draw_rect(Rect2(o + Vector2(column.x - 1, column.y), Vector2(12, 4)), stone.lightened(0.2))
+	if colony.can_dig() and colony.dig_done > 0.0:
+		var bar := Rect2(o + Vector2(4, -6), Vector2(area.size.x - 8, 5))
+		draw_rect(bar, Color(0, 0, 0, 0.6))
+		draw_rect(Rect2(bar.position, Vector2(bar.size.x * colony.dig_progress(), 5)), Color("6ff0e0"))
+
+
+func _draw_beacon(area: Rect2) -> void:
+	var foot := area.position + Vector2(area.size.x / 2, area.size.y)
+	draw_colored_polygon(PackedVector2Array([foot + Vector2(-27, 0), foot + Vector2(-19, -14),
+		foot + Vector2(19, -14), foot + Vector2(27, 0)]), Color("8791a3"))
+	draw_colored_polygon(PackedVector2Array([foot + Vector2(-9, -14), foot + Vector2(-4, -44),
+		foot + Vector2(4, -44), foot + Vector2(9, -14)]), Color("c9d2df"))
+	draw_arc(foot + Vector2(0, -48), 12, 0, TAU, 32, Color("f2c14e"), 3.0)
+	draw_circle(foot + Vector2(0, -48), 7, Color("6ff0e0"))
+	draw_circle(foot + Vector2(-2, -50), 2.5, Color("e8fffc"))
+
+
+## Colonne de lumière qui monte doucement, avec des ondes lentes (aucun clignotement).
+func _draw_beam() -> void:
+	if colony.ending != &"beacon":
+		return
+	if _beam_msec < 0:
+		_beam_msec = Time.get_ticks_msec()
+	var age := (Time.get_ticks_msec() - _beam_msec) / 1000.0
+	var lens := (colony.beacon().center() + Vector2.ONE / 2.0) * CELL + Vector2(0, -20)
+	var height := (lens.y + 50.0) * smoothstep(0.0, 1.5, age)
+	for layer: Vector2 in [Vector2(34, 0.12), Vector2(18, 0.25), Vector2(6, 0.8)]:
+		draw_rect(Rect2(lens - Vector2(layer.x / 2.0, height), Vector2(layer.x, height)), Color(Color("a8fff5"), layer.y))
+	for i in 3:
+		var wave := fmod(age * 0.35 + i / 3.0, 1.0)
+		draw_arc(lens, 20.0 + wave * 320.0, 0, TAU, 96, Color(Color("6ff0e0"), 0.6 * (1.0 - wave) * smoothstep(0.0, 1.0, age)), 3.0)
 
 
 func _draw_radius(cell: Vector2, radius: float) -> void:

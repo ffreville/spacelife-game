@@ -1,7 +1,7 @@
 class_name Colonist
 extends RefCounted
 
-enum Task { IDLE, GATHER, HAUL, BUILD, EAT, SLEEP, SHIP, MEND, RESCUE, HARVEST, RESEARCH }
+enum Task { IDLE, GATHER, HAUL, BUILD, EAT, SLEEP, SHIP, MEND, RESCUE, HARVEST, RESEARCH, DIG }
 enum Work { WOOD, MINING, BUILDING, FORAGING, RESEARCH }
 enum Priority { NEVER, NORMAL, HIGH }
 
@@ -154,6 +154,7 @@ func status() -> String:
 		Task.RESCUE: return "Au secours"
 		Task.MEND: return "Répare"
 		Task.RESEARCH: return "Étudie"
+		Task.DIG: return "Fouille"
 		Task.SHIP: return "Au vaisseau"
 		Task.EAT: return "Va manger"
 		Task.SLEEP:

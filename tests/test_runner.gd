@@ -14,6 +14,7 @@ const TABLE := preload("res://data/buildings/table.tres")
 const DESERT := preload("res://data/planets/desert.tres")
 const LAB := preload("res://data/buildings/lab.tres")
 const GREENHOUSE := preload("res://data/buildings/greenhouse.tres")
+const BEACON := preload("res://data/buildings/beacon.tres")
 const FROST := preload("res://data/planets/frost.tres")
 const SEEDS := [1, 2, 3, 42, 1234]
 
@@ -33,7 +34,8 @@ func _initialize() -> void:
 			"test_departure", "test_settlement", "test_frost",
 			"test_moods", "test_relations", "test_breakdown", "test_table", "test_hot_days", "test_desert",
 			"test_research", "test_tech_effects", "test_greenhouse", "test_lab_is_refuge", "test_frail_gets_bed",
-			"test_event_data", "test_event_flow", "test_event_outcomes"]:
+			"test_event_data", "test_event_flow", "test_event_outcomes",
+			"test_ruin", "test_beacon", "test_grand_journey"]:
 		if OS.get_cmdline_user_args() and t not in OS.get_cmdline_user_args():
 			continue
 		if call(t) != true:
@@ -420,7 +422,8 @@ func test_old_state_loads() -> bool:
 	var state := Colony.new(PLANET, 1).to_state()
 	for key: String in ["ship", "storm_start", "storm_end", "alert", "rng_state", "pod", "next_pod_hour",
 			"journey", "past_days", "ending", "social_rng_state",
-			"researched", "research_done", "studying", "next_event_hour", "event", "event_rng_state"]:
+			"researched", "research_done", "studying", "next_event_hour", "event", "event_rng_state",
+			"ruin_cell", "dig_ordered", "dig_done", "fragments"]:
 		state.erase(key)
 	for colonist: Dictionary in state.colonists:
 		colonist.erase(&"section")
@@ -432,6 +435,7 @@ func test_old_state_loads() -> bool:
 	check(colony.colonists[0].profession != colony.colonists[1].profession, "characters given")
 	check(colony.storm_start > colony.planet.storm_warning_hours, "storm not immediate")
 	check(colony.ship.size() == 3 and colony.repaired_count() == 0, "default ship")
+	check(colony.can_dig(), "old games get a ruin")
 	run_hours(colony, 5)
 	return true
 
@@ -798,6 +802,73 @@ func test_event_outcomes() -> bool:
 	return true
 
 
+func test_ruin() -> bool:
+	for map_seed in 40:
+		for data: PlanetData in Colony.PLANETS:
+			var world := Colony.new(data, map_seed)
+			check(world.can_dig() and world.ruin_cell.distance_to(world.wreck_cell) > 7.0, "ruin placed on %s, map %d" % [data.display_name, map_seed])
+	var colony := Colony.new(PLANET, 1)
+	colony.stock[&"wood"] = 100
+	colony.stock[&"food"] = 100
+	check(not colony.place(SHELTER, colony.ruin_cell), "nothing can be built on the ruin")
+	run_hours(colony, 3)
+	check(colony.dig_done == 0.0, "no digging without an order")
+	for c in colony.colonists:
+		c.give_character(Colonist.Work.WOOD, c.quirk)
+	mark_nearest(colony, Colony.Feature.TREE, 60)
+	colony.toggle_dig()
+	run_hours(colony, 6)
+	check(colony.dig_done > 0.0, "someone digs even without a miner")
+	colony.toggle_dig()
+	var done := colony.dig_done
+	run_hours(colony, 2)
+	check(colony.dig_done == done, "digging can be paused, work kept")
+	colony.toggle_dig()
+	var copy := Colony.from_state(colony.to_state())
+	run_hours(colony, 30)
+	run_hours(copy, 30)
+	check(copy.to_state() == colony.to_state(), "digging saved")
+	check(colony.has_fragment() and colony.fragments == [&"base"] and not colony.can_dig(), "fragment found")
+	var next := colony.travel_to(FROST, Colony.default_cargo(colony.stock), 3)
+	check(next.fragments == [&"base"] and next.can_dig(), "fragment travels, another awaits")
+	check(not next.travel_to(PLANET, Colony.default_cargo(next.stock), 4).can_dig(), "nothing left on a known planet")
+	return true
+
+
+func test_beacon() -> bool:
+	var colony := Colony.new(PLANET, 1)
+	colony.stock = {&"wood": 100, &"metal": 100, &"food": 200}
+	add_building(colony, SHELTER.upgrade_to)
+	var site := find_site(colony, BEACON)
+	colony.fragments = [&"base", &"lens"]
+	check(not colony.place(BEACON, site), "two fragments are not enough")
+	colony.fragments.append(&"crystal")
+	check(colony.place(BEACON, site), "three are")
+	for section in colony.ship:
+		section.condition = ShipSection.Condition.SALVAGED
+	colony.tick()
+	check(not colony.finished, "settling waits for the beacon")
+	var endings: Array[StringName] = []
+	colony.ended.connect(func(ending: StringName) -> void: endings.append(ending))
+	run_hours(colony, 60)
+	check(endings == [&"beacon"] and colony.ending == &"beacon", "the beacon ends the story once: %s" % [endings])
+	return true
+
+
+## L'aventure entière : un fragment par planète, puis la balise sur la dernière.
+func test_grand_journey() -> bool:
+	for map_seed: int in SEEDS:
+		var colony := Colony.new(PLANET, map_seed)
+		for step: Array in [[FROST, &"departure"], [DESERT, &"departure"], [null, &"beacon"]]:
+			play(colony, "aventure %s, graine %d" % [colony.planet.display_name, map_seed], step[1], true, true)
+			if colony.ending != step[1]:
+				break
+			if step[0]:
+				colony = colony.travel_to(step[0], Colony.default_cargo(colony.stock, colony.hold_capacity()), map_seed)
+		check(colony.ending == &"beacon" and colony.journey == 3, "beacon lit, seed %d" % map_seed)
+	return true
+
+
 func test_lab_is_refuge() -> bool:
 	var colony := storm_colony(LAB)
 	colony.stock[&"wood"] = 0
@@ -846,7 +917,8 @@ func play_through(label: String, goal: StringName, rescue: bool) -> void:
 
 
 ## Joueur simple : il récolte, loge tout le monde, s'abrite des tempêtes et vise [param goal].
-func play(colony: Colony, name: String, goal: StringName, rescue: bool) -> void:
+## Avec [param hunt], il fouille la ruine avant de partir.
+func play(colony: Colony, name: String, goal: StringName, rescue: bool, hunt := false) -> void:
 	var frozen := colony.planet.is_harsh()
 	var comfort := CANOPY if colony.planet.heat_per_hour > 0.0 else BRAZIER
 	mark_nearest(colony, Colony.Feature.BUSH, 14)
@@ -862,6 +934,13 @@ func play(colony: Colony, name: String, goal: StringName, rescue: bool) -> void:
 			for t in Colony.TECHS:
 				if colony.study(t):
 					break
+		if hunt:
+			if colony.can_dig() and not colony.dig_ordered and colony.missing_refuges() == 0:
+				colony.toggle_dig()
+			if colony.stock[&"metal"] < 75:
+				mark_nearest(colony, Colony.Feature.ROCK, 6)
+			if goal == &"beacon" and colony.house_beds() > 0:
+				colony.place(BEACON, find_site(colony, BEACON))
 		if colony.stock[&"wood"] < 25:
 			mark_nearest(colony, Colony.Feature.TREE, 10)
 		if rescue and colony.pod and not colony.pod.rescue_ordered:
@@ -889,10 +968,11 @@ func play(colony: Colony, name: String, goal: StringName, rescue: bool) -> void:
 						return data in [b.data, b.target]).size()
 					if count < (3 if data == FIELD else 1):
 						colony.place(data, find_site(colony, data))
-		elif colony.house_beds() > 0 or frozen:
+		elif goal == &"departure" and (colony.house_beds() > 0 or frozen):
 			for i in colony.ship.size():
 				colony.repair(i)
-			colony.launch()
+			if not hunt or colony.has_fragment():
+				colony.launch()
 	print("  %s : fin jour %d, %d technologies, %d en vie, moral %s, stock %s" % [name, colony.day(), colony.researched.size(), colony.alive_count(),
-			colony.colonists.map(func(c: Colonist) -> int: return roundi(c.morale)), colony.stock.values()])
+			colony.colonists.map(func(c: Colonist) -> int: return roundi(c.morale)), colony.stock])
 	check(colony.ending == goal and colony.alive_count() == colony.colonists.size(), name)

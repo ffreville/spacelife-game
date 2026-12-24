@@ -6,3 +6,6 @@
 script = ExtResource("1")
 display_name = "Verdane"
 description = "Forêts, buissons et nuits froides. Une terre qui ressemble à la première."
+fragment_id = &"base"
+fragment_name = "Socle de résonance"
+dig_hours = 16.0

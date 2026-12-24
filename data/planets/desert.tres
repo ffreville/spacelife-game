@@ -21,3 +21,6 @@ storm_hours = 7.0
 arid = true
 ground_color = Color(0.71, 0.53, 0.35, 1)
 night_color = Color(0.09, 0.06, 0.2, 1)
+fragment_id = &"lens"
+fragment_name = "Lentille solaire"
+dig_hours = 20.0

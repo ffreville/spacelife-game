@@ -48,6 +48,10 @@ extends Resource
 @export var pod_food := 10
 @export var max_colonists := 6
 @export var survivor_names: Array[String] = ["Zoé", "Tariq", "Lena", "Oskar", "Yuna", "Milo", "Inès", "Rafa"]
+## Fragment de balise caché dans la ruine de cette planète, et durée des fouilles pour une personne.
+@export var fragment_id: StringName
+@export var fragment_name: String
+@export var dig_hours := 16.0
 ## Neige sur les arbres et dans le ciel.
 @export var snowy := false
 ## Végétation sèche et tempêtes de sable.
